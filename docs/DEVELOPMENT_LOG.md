@@ -92,3 +92,10 @@ Set-Location ..
 - 新增`data/handoff/m3_1_network/`：医院/人口EPSG:4547点Shapefile、源机动车道路Shapefile、两个候选面、ID及源字段交叉表、道路接入异常、待审核机构、方向权值确认模板、13,818组全量OD清单和15组真实候选点5×3样例。OD文件没有距离字段；边界与审批均标记pending。
 - 新增`wpgis.network_matrix.validate_distance_matrix`和`scripts/validate_m3_1_matrix.py`，校验ID外键、全配对、重复键、距离/状态、单位、网络来源/版本、EPSG:4547、最大支持距离、阈值截断语义、未知路线和组内批准。脚本仅产出报告，不创建accepted数据。
 - 新增`docs/M3_1_MAPGIS_NETWORK_GUIDE.md`说明交接目录、GIS核验顺序、MapGIS版本相关菜单以实际软件为准、批量导出格式、异常语义、运行命令和M3.2门槛。当前没有运行MapGIS网络分析，也没有真实距离矩阵。
+
+## 2026-11-24 — 公共仓库工程整理与首次发布
+
+- 完善公开版README、架构、项目结构、API参考、Windows开发指南、数据模板和贡献规范；更新真实数据状态、API错误门控、Windows启动流程与安全忽略规则。
+- 公开提交仅包含源码、文档、锁文件、启动脚本和`SYNTHETIC_TEST_ONLY`夹具。真实incoming/processed/handoff数据、M3.0明细报告、日志、缓存、MapGIS文件及内部计划均未上传。
+- 安装前端锁定依赖`npm ci`成功；报告0项依赖漏洞。Python测试70项通过，前端测试11项通过，typecheck和生产构建通过。
+- 首次发布到Public仓库`https://github.com/www-041/-WuhanPediatricGIS`，分支`main`；本次首次提交ID记录见Git。远程main与本地提交一致。
