@@ -1,0 +1,22 @@
+{
+  "data_label": "REAL_CANDIDATE_PENDING",
+  "acceptance_status": "pending",
+  "source_version": "",
+  "prepared_at": "",
+  "research_area": "待组内确认",
+  "crs_geographic": "EPSG:4326",
+  "projection_analysis": "EPSG:4547",
+  "distance_method": "待GIS组填写实际MapGIS方法",
+  "distance_unit": "m",
+  "network_source": "",
+  "network_version": "",
+  "max_supported_distance_m": null,
+  "threshold_semantics_confirmed": false,
+  "study_area_confirmed": false,
+  "facility_set_confirmed": false,
+  "network_direction_confirmed": false,
+  "network_access_confirmed": false,
+  "group_approved": false,
+  "approval_reference": "",
+  "notes": "此为字段模板，不是已验收数据。"
+}

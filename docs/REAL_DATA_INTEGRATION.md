@@ -1,0 +1,82 @@
+# M3 Real Data Integration Guide
+
+WebGIS starts in `real_validated` mode. It does not fall back to `data/test/` if the formal folder is missing or invalid. The team must approve a specific version before its results can be shown as real.
+
+## 1. Directory layout
+
+Keep immutable, versioned deliveries separate:
+
+```text
+data/processed/accepted_v1/
+  hospitals.csv
+  hospital_schedule.csv       # when the verified schedule table is ready
+  population_points.csv
+  distance_matrix.csv         # may instead be under data/analysis/network_v1/
+  metadata.json
+  layers/
+    roads.geojson
+    study_area.geojson
+```
+
+Use `WPGIS_REAL_DATA_DIR` to point the backend at a versioned folder that combines or copies the accepted tables. Do not edit `data/test/` to make it look like real data. Preserve source Excel, raster, Shapefile and MapGIS projects in the group’s approved storage, not in Git.
+
+## 2. CSV tables
+
+Use the current [data contract](DATA_CONTRACT.md): stable string `facility_id` and `grid_id`, verified WGS84 longitude/latitude, population `pop_0_14`, `out14`/`out21`, and one `distance_matrix.csv` record for each relevant grid/facility pair. Route statuses are `reachable` with measured `distance_m`, `unreachable` with blank distance, or `unknown` with blank distance. Distances are shortest MapGIS road-network meters. Missing pairs and unknown routes are not zero and are not unreachable.
+
+Do not encode straight-line distance as network distance. Preserve ordinary outpatient vs emergency service distinctions. Unknown opening states must be investigated before approval.
+
+## 3. Metadata and explicit approval
+
+After source, CRS, route sample and pair completeness are reviewed, set these fields in that version’s `metadata.json`:
+
+```json
+{
+  "data_label": "REAL_VALIDATED",
+  "acceptance_status": "accepted",
+  "source_version": "accepted_v1",
+  "research_area": "组内确认后的研究区名称",
+  "crs_geographic": "EPSG:4326",
+  "projection_analysis": "经GIS负责人确认的投影",
+  "distance_method": "经验证的MapGIS道路网络最短路径",
+  "distance_unit": "m",
+  "geojson_layers": {
+    "roads": "layers/roads.geojson",
+    "study_area": "layers/study_area.geojson"
+  },
+  "district_verified": false,
+  "notes": "记录数据来源、处理时间、样本路径核验和审批人/日期"
+}
+```
+
+These values are a gate, not a substitute for review. The app also loads and validates the CSV tables; the dataset must be complete and have no validation errors before the API reports formal mode ready. Do not set approval fields until the group accepts the source files and MapGIS network evidence.
+
+## 4. GeoJSON and coordinate reference
+
+Serve RFC 7946 GeoJSON FeatureCollections with WGS84 longitude/latitude coordinates. `roads.geojson` may contain `LineString`/`MultiLineString`; `study_area.geojson` may contain `Polygon`/`MultiPolygon`. Facility and population point layers are generated from the accepted CSV tables. The API rejects layer paths that escape the selected dataset directory. OpenLayers reads WGS84 and transforms features to its display projection.
+
+An OpenStreetMap tile backdrop is used only in accepted real mode. If tiles cannot load, vector layers and controls remain usable. Synthetic mode deliberately has no online basemap.
+
+## 5. Versioning and validation
+
+1. Copy each group delivery into a new version folder; record file hashes or a delivery manifest, preparation date, input versions, CRS, MapGIS version and sample-route references.
+2. Run the existing validator before approval:
+
+   ```powershell
+   .\.venv\Scripts\python.exe -m wpgis.cli validate --data-dir data/processed/accepted_v1 --output-dir outputs/validation_accepted_v1
+   ```
+
+3. Review every error and warning. Reconcile IDs, pair completeness, duplicate pairs, coordinates, status fields, population totals, units and a manually checked set of MapGIS routes.
+4. Only after group acceptance add the formal markers in `metadata.json`; restart the backend so it sees the accepted file version.
+5. In the UI, choose “正式数据” to use the formal directory. A missing marker or incomplete data remains pending; there is no synthetic fallback.
+
+For the current M3.1 candidate input package and MapGIS OD task workflow, follow [M3.1 MapGIS network guide](M3_1_MAPGIS_NETWORK_GUIDE.md). A GIS matrix can first be checked with `scripts/validate_m3_1_matrix.py`; this helper produces a report only and never activates a formal dataset. It expects the matrix's exact approved facility set, method/source/version, supported maximum distance, EPSG:4547, route samples and explicit approval metadata.
+
+## 6. Common failures
+
+- **“真实数据待接入”**: verify the configured directory, required CSVs, metadata marker and complete matrix.
+- **Unknown/incomplete network status**: export a row for each required pair and use the correct route status; never impute zero or line distance.
+- **GeoJSON layer unavailable**: confirm the relative path under `geojson_layers` exists inside the version folder and is valid WGS84 FeatureCollection.
+- **Wrong point placement**: verify WGS84 and source coordinate system; convert GCJ-02 only through a documented, approved workflow.
+- **No online basemap**: check internet access; accepted local vectors still render. Synthetic mode intentionally disables remote tiles.
+- **Selected research boundary not settled**: keep `research_area` pending and do not label the dataset with Wuchang-only scope until the group confirms cross-boundary facilities and network extent.

@@ -1,0 +1,10 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {"type": "LineString", "coordinates": [[0.15, 0.1], [1.05, 0.9], [2.1, 1.2], [3.7, 2.3], [5.2, 4.1]]},
+      "properties": {"layer_name": "abstract_demo_lines", "note": "SYNTHETIC_TEST_ONLY · 抽象线要素，仅验证地图渲染，不是道路网，也不参与距离计算。", "data_label": "SYNTHETIC_TEST_ONLY"}
+    }
+  ]
+}

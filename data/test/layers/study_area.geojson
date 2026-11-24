@@ -1,0 +1,10 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [5.5, 0], [5.5, 4.5], [0, 4.5], [0, 0]]]},
+      "properties": {"layer_name": "abstract_demo_polygon", "note": "SYNTHETIC_TEST_ONLY · 任意抽象面，不是武汉或武昌区行政边界。", "data_label": "SYNTHETIC_TEST_ONLY"}
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+project: WuhanPediatricGIS
+research_area: pending_confirmation
+population_age: "0-14"
+crs_geographic: EPSG:4326
+projection_analysis: pending_confirmation
+service_type: outpatient_pediatrics
+day_type: weekday
+analysis_times: ["14:00", "21:00"]
+network_distance_threshold_m: 3000
+scenario_distance_options_m: [3000, 5000]
+baseline_time: "21:00"
+extension_k: 3
+routing_mode: driving_distance
+strict_distance_completeness: true
+missing_service_policy: unknown_excluded_with_warning
+output_label: SYNTHETIC_TEST_ONLY

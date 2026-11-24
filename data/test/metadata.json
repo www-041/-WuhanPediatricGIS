@@ -1,0 +1,6 @@
+{
+  "data_label": "SYNTHETIC_TEST_ONLY",
+  "source": "Artificial values created solely for unit tests",
+  "real_geography": false,
+  "distance_method": "Artificial values; not road network output"
+}

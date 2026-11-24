@@ -1,0 +1,16 @@
+grid_id,facility_id,distance_m,route_status
+G001,H001,1000,reachable
+G001,H002,7000,reachable
+G001,H003,9500,reachable
+G002,H001,2000,reachable
+G002,H002,6500,reachable
+G002,H003,9000,reachable
+G003,H001,7000,reachable
+G003,H002,1200,reachable
+G003,H003,7000,reachable
+G004,H001,8000,reachable
+G004,H002,2400,reachable
+G004,H003,2200,reachable
+G005,H001,9000,reachable
+G005,H002,8000,reachable
+G005,H003,2800,reachable

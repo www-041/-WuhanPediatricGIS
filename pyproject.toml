@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wuhan-pediatric-gis"
+version = "0.1.0"
+description = "CSV validation, population coverage and MCLP planning core for a GIS course project"
+requires-python = ">=3.11"
+dependencies = ["pandas>=2.1,<4", "PyYAML>=6,<7", "PuLP>=3.2,<3.3", "fastapi>=0.115,<1", "uvicorn>=0.34,<1"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<10", "httpx2>=2,<3"]
+gis-intake = ["pyproj>=3.7,<4", "rasterio>=1.4,<2", "pyshp>=3.1,<4", "openpyxl>=3.1,<4", "shapely>=2.2,<3"]
+
+[project.scripts]
+wpgis = "wpgis.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,0 +1,4 @@
+facility_id,name,district,lon,lat,out14,out21,eligible_extension
+H001,Synthetic Facility 1,SYNTHETIC,0,0,1,1,0
+H002,Synthetic Facility 2,SYNTHETIC,1,1,1,0,1
+H003,Synthetic Facility 3,SYNTHETIC,2,2,1,0,1

@@ -1,0 +1,4 @@
+facility_id,service_type,day_type,start_time,end_time,age_min,age_max,remark,source
+H001,outpatient_pediatrics,weekday,08:00,22:00,0,14,SYNTHETIC_TEST_ONLY,SYNTHETIC_TEST_ONLY
+H002,outpatient_pediatrics,weekday,08:00,22:00,0,14,SYNTHETIC_TEST_ONLY,SYNTHETIC_TEST_ONLY
+H003,outpatient_pediatrics,weekday,08:00,22:00,0,14,SYNTHETIC_TEST_ONLY,SYNTHETIC_TEST_ONLY
