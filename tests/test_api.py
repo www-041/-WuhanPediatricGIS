@@ -213,9 +213,15 @@ def test_geojson_layer_path_cannot_escape_real_dataset(copy_fixture, tmp_path):
     metadata.update(data_label="REAL_VALIDATED", acceptance_status="accepted", geojson_layers={"roads": "../../outside.geojson"})
     metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
     client = TestClient(create_app(Settings(tmp_path, copy_fixture, real, 8001)))
+    from backend.wpgis_api.services.datasets import DatasetService, DatasetUnavailable
+    import pytest
+
+    with pytest.raises(DatasetUnavailable) as error:
+        DatasetService._safe_path(real, "../../outside.geojson")
+    assert error.value.code == "INVALID_LAYER_PATH"
     response = client.get("/api/layers/roads")
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "INVALID_LAYER_PATH"
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "REAL_DATA_NOT_ACCEPTED"
 
 
 def test_malformed_geojson_is_reported_without_server_trace(copy_fixture, tmp_path):
@@ -223,3 +229,74 @@ def test_malformed_geojson_is_reported_without_server_trace(copy_fixture, tmp_pa
     response = make_client(copy_fixture, tmp_path).get("/api/layers/roads?mode=synthetic_demo")
     assert response.status_code == 422
     assert response.json()["error"]["code"] == "INVALID_GEOJSON"
+
+def test_comparison_download_and_optimized_layer_agree(copy_fixture, tmp_path):
+    import csv
+    import io
+
+    client = make_client(copy_fixture, tmp_path)
+    query = {"mode": "synthetic_demo", "thresholds_m": [3000, 3000, 5000], "k_values": [1, 2, 3, 5]}
+    comparison = client.post("/api/analysis/compare", json=query).json()
+    assert len(comparison["scenarios"]) == 14
+    for scenario in comparison["scenarios"]:
+        if scenario["analysis"] == "coverage":
+            summary = scenario["summary"]
+            assert summary["total_population"] == sum(summary[key] for key in
+                ("covered_population", "uncovered_population", "unknown_population"))
+        elif scenario["status"] == "infeasible":
+            assert scenario["k"] > scenario["candidate_count"]
+        else:
+            layer = client.post("/api/layers/optimization", json={
+                "mode": "synthetic_demo", "threshold_m": scenario["threshold_m"], "k": scenario["k"]}).json()
+            assert layer["selected_facility_ids"] == scenario["summary"]["selected_facility_ids"]
+            assert sum(f["properties"]["pop_0_14"] for f in layer["features"]
+                       if f["properties"]["gained_coverage"]) == scenario["summary"]["newly_covered_population"]
+    response = client.post("/api/analysis/download", json=query)
+    rows = list(csv.DictReader(io.StringIO(response.content.decode("utf-8-sig"))))
+    assert len(rows) == 14
+    assert all(row["dataset_version"] and row["data_label"] == "SYNTHETIC_TEST_ONLY" for row in rows)
+    assert client.post("/api/analysis/download?format=json", json=query).json() == comparison
+
+
+def test_formal_matrix_limit_and_candidate_gate(copy_fixture, tmp_path):
+    import json
+    import pandas as pd
+
+    settings = Settings(tmp_path, copy_fixture, copy_fixture, 8001)
+    client = TestClient(create_app(settings))
+    metadata = {"data_label": "REAL_VALIDATED", "source_version": "unit-test", "acceptance_status": "accepted"}
+    (copy_fixture / "metadata.json").write_text(json.dumps(metadata))
+    assert client.get("/api/data/status").json()["state"] == "pending"
+    network = dict(distance_unit="m", analysis_crs="EPSG:4547", network_method="test", network_version="test",
+                   network_source="test", sample_routes_reference="test", max_supported_distance_m=9500,
+                   study_area_confirmed=True, facility_set_confirmed=True, network_direction_confirmed=True,
+                   network_access_confirmed=True, group_approved=True, approval_reference="test")
+    (copy_fixture / "network_metadata.json").write_text(json.dumps(network))
+    assert client.get("/api/data/status").json()["state"] == "ready"
+    assert client.post("/api/coverage/calculate", json={"threshold_m": 9500}).status_code == 200
+    assert client.post("/api/coverage/calculate", json={"threshold_m": 9501}).status_code == 422
+    facilities = copy_fixture / "hospitals.csv"
+    pd.read_csv(facilities).drop(columns="eligible_extension").to_csv(facilities, index=False)
+    assert client.post("/api/optimization/solve", json={"k": 1}).status_code == 422
+
+def test_grid_polygons_join_by_id_and_reject_duplicates(copy_fixture, tmp_path):
+    import json
+
+    path = copy_fixture / "metadata.json"
+    metadata = json.loads(path.read_text())
+    metadata["geojson_layers"] = {"population_grid": "grid.geojson"}
+    path.write_text(json.dumps(metadata))
+    ring = [[0, 0], [1, 0], [0, 1], [0, 0]]
+    features = [{"type": "Feature", "properties": {"grid_id": f"G00{i}"},
+                 "geometry": {"type": "Polygon", "coordinates": [ring]}} for i in range(5, 0, -1)]
+    layer = {"type": "FeatureCollection", "features": features}
+    file = copy_fixture / "grid.geojson"
+    file.write_text(json.dumps(layer))
+    client = make_client(copy_fixture, tmp_path)
+    query = {"mode": "synthetic_demo", "k": 1}
+    result = client.post("/api/layers/optimization", json=query).json()
+    assert result["geometry_source"] == "population_grid"
+    assert len(result["features"]) == 5
+    features[-1] = features[0]
+    file.write_text(json.dumps(layer))
+    assert client.post("/api/layers/optimization", json=query).status_code == 422

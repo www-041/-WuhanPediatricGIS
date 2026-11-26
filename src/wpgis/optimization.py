@@ -66,6 +66,8 @@ def solve_mclp(dataset: Dataset, threshold_m: float, k: int, day_type: str = "we
         raise ValueError("MCLP requires a complete baseline coverage matrix")
 
     hospitals = dataset.hospitals.copy()
+    if not dataset.is_synthetic and ("eligible_extension" not in hospitals or not hospitals.eligible_extension.isin(["0", "1"]).all()):
+        raise ValueError("Formal optimization requires reviewed eligible_extension values (0 or 1)")
     if "eligible_extension" in hospitals and hospitals.eligible_extension.astype(str).str.strip().ne("").any():
         candidates = hospitals[hospitals.eligible_extension.astype(str).str.strip() == "1"].copy()
     else:

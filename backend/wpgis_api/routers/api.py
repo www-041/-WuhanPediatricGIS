@@ -1,14 +1,19 @@
+import csv
+import io
+import json
 import math
 from typing import Literal
 
 import pandas as pd
 from fastapi import APIRouter, Query, Request
 
+from fastapi.responses import Response
+
 from wpgis import __version__ as core_version
 from wpgis.coverage import calculate_coverage
 from wpgis.optimization import solve_mclp
 
-from ..schemas.api import AnalysisRequest, OptimizationRequest
+from ..schemas.api import AnalysisRequest, ComparisonRequest, OptimizationRequest
 from ..services.datasets import DatasetService, DatasetUnavailable
 
 
@@ -295,3 +300,97 @@ def optimization_solve(payload: OptimizationRequest, request: Request):
         "by_grid": _records(result.by_grid),
         "warnings": result.notes,
     }
+
+
+@router.post("/analysis/compare")
+def compare_scenarios(payload: ComparisonRequest, request: Request):
+    dataset, _ = _service(request).load(payload.mode)
+    source = {
+        "mode": payload.mode,
+        "dataset_version": dataset.metadata.get("source_version") or dataset.metadata.get("study_area_version"),
+        "data_label": dataset.data_label,
+        "day_type": "weekday",
+        "service": "outpatient_pediatrics",
+    }
+    scenarios = []
+    for threshold in dict.fromkeys(payload.thresholds_m):
+        try:
+            for time in ("14:00", "21:00"):
+                result = calculate_coverage(dataset, time, "weekday", source["service"], threshold)
+                scenarios.append({"analysis": "coverage", "time": time, "threshold_m": threshold,
+                                  "status": "complete" if result.is_complete else "incomplete",
+                                  "summary": result.summary(), "by_grid": _records(result.by_grid)})
+            candidate_count = None
+            for k in dict.fromkeys([0, *payload.k_values]):
+                row = {"analysis": "optimization", "time": "21:00", "threshold_m": threshold, "k": k}
+                if candidate_count is not None and k > candidate_count:
+                    scenarios.append({**row, "status": "infeasible", "candidate_count": candidate_count})
+                    continue
+                plan = solve_mclp(dataset, threshold, k)
+                candidate_count = plan.candidate_count
+                scenarios.append({**row, "status": "complete", "summary": plan.summary(),
+                                  "by_grid": _records(plan.by_grid)})
+        except ValueError as exc:
+            raise ApiError(422, "ANALYSIS_INVALID", str(exc)) from exc
+        except RuntimeError as exc:
+            raise ApiError(503, "MODEL_SOLVER_ERROR", str(exc)) from exc
+    return {**source, "scenarios": scenarios}
+
+
+@router.post("/analysis/download")
+def download_comparison(payload: ComparisonRequest, request: Request, format: Literal["csv", "json"] = "csv",
+                        detail: Literal["summary", "by_grid"] = "summary"):
+    result = compare_scenarios(payload, request)
+    scenarios = result.pop("scenarios")
+    if format == "json":
+        content = json.dumps({**result, "scenarios": scenarios}, ensure_ascii=False, allow_nan=False)
+        media_type = "application/json"
+    else:
+        rows = []
+        for scenario in scenarios:
+            context = {**result, **{key: value for key, value in scenario.items() if key not in {"summary", "by_grid"}}}
+            records = scenario.get("by_grid", [{}]) if detail == "by_grid" else [scenario.get("summary", {})]
+            for record in records:
+                rows.append({**context, **{key: json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value
+                                           for key, value in record.items()}})
+        stream = io.StringIO(newline="")
+        writer = csv.DictWriter(stream, fieldnames=list(dict.fromkeys(key for row in rows for key in row)))
+        writer.writeheader()
+        writer.writerows(rows)
+        content = "\ufeff" + stream.getvalue()
+        media_type = "text/csv"
+    return Response(content, media_type=media_type,
+                    headers={"Content-Disposition": f'attachment; filename="scenario-comparison.{format}"'})
+
+@router.post("/layers/optimization")
+def optimization_layer(payload: OptimizationRequest, request: Request):
+    dataset, _ = _service(request).load(payload.mode)
+    try:
+        plan = solve_mclp(dataset, payload.threshold_m, payload.k, payload.day_type, payload.service, payload.time)
+    except ValueError as exc:
+        raise ApiError(422, "OPTIMIZATION_INVALID", str(exc)) from exc
+    except RuntimeError as exc:
+        raise ApiError(503, "MODEL_SOLVER_ERROR", str(exc)) from exc
+    geometry = {r.grid_id: {"type": "Point", "coordinates": [float(r.lon), float(r.lat)]}
+                for r in dataset.population.itertuples(index=False)}
+    geometry_kind = "population_points"
+    if (dataset.metadata.get("geojson_layers") or {}).get("population_grid"):
+        relative = dataset.metadata["geojson_layers"]["population_grid"]
+        path = DatasetService._safe_path(dataset.data_dir, relative)
+        try:
+            layer = json.loads(path.read_text(encoding="utf-8-sig"))
+            polygons = {}
+            for feature in layer["features"]:
+                gid = feature["properties"]["grid_id"]
+                shape = feature["geometry"]
+                if gid in polygons or shape["type"] not in {"Polygon", "MultiPolygon"} or not shape["coordinates"]:
+                    raise ValueError
+                polygons[gid] = shape
+            if layer["type"] != "FeatureCollection" or polygons.keys() != geometry.keys():
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ApiError(422, "INVALID_GRID_LAYER", "网格面须按唯一 grid_id 与人口表一一对应。") from exc
+        geometry, geometry_kind = polygons, "population_grid"
+    features = [_feature(geometry[row["grid_id"]], row, dataset.data_label) for row in _records(plan.by_grid)]
+    return {**_collection(payload.mode, dataset, features), "geometry_source": geometry_kind,
+            "parameters": payload.model_dump(), "selected_facility_ids": plan.selected_facility_ids}

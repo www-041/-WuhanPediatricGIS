@@ -123,3 +123,10 @@ Invoke-WebRequest http://127.0.0.1:8001/openapi.json -OutFile outputs/openapi.js
 ```
 
 该输出包含机器可读schema；检查后再分享，避免附带本地服务地址或运行状态。FastAPI交互文档：`http://127.0.0.1:8001/docs`。
+
+## 第4.5节联调接口
+
+* `POST /api/analysis/compare` 请求示例 `{"mode":"synthetic_demo","thresholds_m":[3000,5000],"k_values":[0,1,2,3,5]}`。返回版本、来源标签及 scenarios。每个阈值分别计算工作日普通儿科 14:00 和 21:00 现状、夜间 K=0 基线及请求的 K。重复参数只计算一次。每个情景独立统计，同一网格在一个情景只计一次。K 超过候选数时对应行返回 infeasible 和 candidate_count，其他情景保留。
+* `POST /api/layers/optimization` 使用与 optimization/solve 相同的请求。返回 FeatureCollection、selected_facility_ids、parameters 和 geometry_source。要素属性含 grid_id、pop_0_14、baseline_covered、optimized_covered、gained_coverage。版本目录 metadata.json 的 geojson_layers.population_grid 可指定 WGS84 网格面文件，按字符串 grid_id 一一匹配。未配置时返回人口点并标明 population_points。配置了但缺文件、ID 不匹配或几何类型错误时返回 422。
+* `POST /api/analysis/download?format=csv&detail=summary` 请求体与 compare 相同。CSV 支持 summary 或 by_grid，每行带来源、版本和参数；不可行情景保留状态行。format=json 下载含汇总及明细的完整响应。
+* 正式目录需要与矩阵同版本的 network_metadata.json，字段按 M3_1_MAPGIS_NETWORK_GUIDE.md。截断矩阵设置 threshold_truncated=true 并提供已核验的阈值语义。正式数据未通过验收返回 409，请求距离超过 max_supported_distance_m 返回 422，求解器不可用返回 503。正式优化要求医院表每行有已审核的 eligible_extension（0 或 1）。

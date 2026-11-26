@@ -12,6 +12,7 @@ data/processed/accepted_v1/
   hospital_schedule.csv       # when the verified schedule table is ready
   population_points.csv
   distance_matrix.csv         # may instead be under data/analysis/network_v1/
+  network_metadata.json       # M3.1 matrix evidence and supported distance
   metadata.json
   layers/
     roads.geojson
@@ -80,3 +81,14 @@ For the current M3.1 candidate input package and MapGIS OD task workflow, follow
 - **Wrong point placement**: verify WGS84 and source coordinate system; convert GCJ-02 only through a documented, approved workflow.
 - **No online basemap**: check internet access; accepted local vectors still render. Synthetic mode intentionally disables remote tiles.
 - **Selected research boundary not settled**: keep `research_area` pending and do not label the dataset with Wuchang-only scope until the group confirms cross-boundary facilities and network extent.
+
+### 陈淼的本地字段核对及复现
+
+当前医院导入 CSV 有 147 条记录。机构ID、机构名称、经度、纬度、14点门诊、21点门诊分别对应 facility_id、name、lon、lat、out14、out21。经纬度应与同批 WGS84 点图层交叉核验；21点急诊单独保存。源表没有 eligible_extension，待医院组按机构 ID 交付审核名单。人口需求点 DBF 有 94 条记录，pid 对应 grid_id，lon、lat 对应地理坐标，pop_0_14 是逐网格儿童人口权重。保留原始 ID，使用同一批网格面的 ID 联接模型结果。以上为候选材料清点，正式范围与版本以验收记录为准。
+
+在 PyCharm 项目根目录终端运行以下命令，可重新生成 outputs/chen_miao_synthetic 下的昼夜及优化对比汇总、逐网格 CSV 和完整 JSON：
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.export_synthetic_scenarios
+```
+

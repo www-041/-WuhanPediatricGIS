@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from wpgis.domain import Dataset, ValidationReport
+from wpgis.network_matrix import validate_distance_matrix
 from wpgis.io import load_dataset
 from wpgis.validation import validate_dataset
 
@@ -43,6 +44,14 @@ def is_accepted_real(dataset: Dataset, report: ValidationReport) -> bool:
         and dataset.metadata.get("acceptance_status") == "accepted"
         and report.is_complete
         and report.error_count == 0
+        and bool(dataset.metadata.get("source_version") or dataset.metadata.get("study_area_version"))
+        and validate_distance_matrix(
+            dataset.distances.to_dict("records"),
+            grid_ids=set(dataset.population.grid_id),
+            facility_ids=set(dataset.hospitals.facility_id),
+            metadata=dataset.metadata.get("network_metadata", {}),
+            threshold_truncated=dataset.metadata.get("network_metadata", {}).get("threshold_truncated", False),
+        )["acceptance_ready"]
     )
 
 
@@ -97,7 +106,10 @@ class DatasetService:
                 raise DatasetUnavailable("REAL_DATA_NOT_ACCEPTED", "真实数据待接入或尚未通过完整验收，正式分析暂不可用。")
             raise DatasetUnavailable("SYNTHETIC_DATA_UNAVAILABLE", "合成演示数据不可用或未通过校验。", 503)
         dataset = load_dataset(self.directory_for(mode))
-        return dataset, validate_dataset(dataset)
+        report = validate_dataset(dataset)
+        if mode == "real_validated" and not is_accepted_real(dataset, report):
+            raise DatasetUnavailable("REAL_DATA_NOT_ACCEPTED", "数据版本或验收状态已改变。")
+        return dataset, report
 
     def geojson_layer(self, mode: str, layer_name: str) -> dict[str, Any]:
         dataset, _ = self.load(mode)

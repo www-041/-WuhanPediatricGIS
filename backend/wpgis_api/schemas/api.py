@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -32,3 +32,10 @@ class OptimizationRequest(AnalysisRequest):
         if value != "21:00":
             raise ValueError("MCLP优化必须以工作日21:00为基线")
         return value
+
+class ComparisonRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: DataMode = "real_validated"
+    thresholds_m: list[Annotated[float, Field(gt=0, allow_inf_nan=False)]] = Field(default=[3000, 5000], min_length=1, max_length=8)
+    k_values: list[Annotated[int, Field(ge=0)]] = Field(default=[0, 1, 3, 5], max_length=12)
+

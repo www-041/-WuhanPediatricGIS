@@ -105,3 +105,29 @@ export interface GeoJsonCollection {
   is_synthetic: boolean
   features: GeoJsonFeature[]
 }
+
+export interface ComparisonRequest {
+  mode?: DataMode
+  thresholds_m?: number[]
+  k_values?: number[]
+}
+
+export type ComparisonScenario =
+  | { analysis: 'coverage'; time: ScenarioTime; threshold_m: number; status: 'complete' | 'incomplete'; summary: CoverageSummary; by_grid: GridCoverage[] }
+  | { analysis: 'optimization'; time: '21:00'; threshold_m: number; k: number; status: 'complete'; summary: OptimizationResponse['summary']; by_grid: GridCoverage[] }
+  | { analysis: 'optimization'; time: '21:00'; threshold_m: number; k: number; status: 'infeasible'; candidate_count: number }
+
+export interface ComparisonResponse {
+  mode: DataMode
+  dataset_version: string
+  data_label: string
+  day_type: 'weekday'
+  service: 'outpatient_pediatrics'
+  scenarios: ComparisonScenario[]
+}
+
+export interface OptimizationLayer extends GeoJsonCollection {
+  geometry_source: 'population_grid' | 'population_points'
+  selected_facility_ids: string[]
+  parameters: { mode: DataMode; threshold_m: number; k: number; time: '21:00'; day_type: 'weekday'; service: string }
+}

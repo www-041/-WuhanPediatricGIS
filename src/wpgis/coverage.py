@@ -52,6 +52,10 @@ def calculate_coverage(dataset: Dataset, scenario_time: str, day_type: str, serv
         raise ValueError("First-stage out14/out21 fields describe weekday service only")
     if threshold_m < 0:
         raise ValueError("threshold_m must be nonnegative")
+    if dataset.data_label == "REAL_VALIDATED":
+        maximum = dataset.metadata.get("network_metadata", {}).get("max_supported_distance_m")
+        if maximum is None or threshold_m > float(maximum):
+            raise ValueError(f"Requested distance exceeds verified network range ({maximum} m)")
     report = validate_dataset(dataset)
     if report.errors:
         raise ValueError(f"Dataset has {report.error_count} validation error(s); run validate for details")
