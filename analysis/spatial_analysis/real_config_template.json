@@ -1,0 +1,18 @@
+{
+  "comparison": "inputs/scenario-comparison.json",
+  "metadata": "inputs/metadata.json",
+  "grid": {
+    "file": "inputs/population_grid.geojson",
+    "crs": "EPSG:4326",
+    "dataset_version": "填写实际同一数据版本",
+    "geometry_status": "qa"
+  },
+  "facilities": {
+    "file": "inputs/facilities.geojson",
+    "crs": "EPSG:4326",
+    "dataset_version": "填写实际同一数据版本"
+  },
+  "threshold_m": 3000,
+  "k": 1,
+  "output_kind": "review"
+}

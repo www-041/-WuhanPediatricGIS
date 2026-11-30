@@ -1,0 +1,849 @@
+{
+  "mode": "synthetic_demo",
+  "dataset_version": "synthetic-fixture-v1",
+  "data_label": "SYNTHETIC_TEST_ONLY",
+  "day_type": "weekday",
+  "service": "outpatient_pediatrics",
+  "scenarios": [
+    {
+      "analysis": "coverage",
+      "time": "14:00",
+      "threshold_m": 3000.0,
+      "status": "complete",
+      "summary": {
+        "research_area": "pending_confirmation",
+        "scenario_time": "14:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 3000.0,
+        "distance_method": "MapGIS/verified road-network distance input; never straight-line distance",
+        "total_population": 300.0,
+        "covered_population": 300.0,
+        "uncovered_population": 0.0,
+        "unknown_population": 0.0,
+        "coverage_rate": 100.0,
+        "is_complete": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "is_synthetic": true,
+        "warnings": []
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 100.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 1000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 1000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 80.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 2000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 2000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 60.0,
+          "nearest_open_facility_id": "H002",
+          "nearest_network_distance_m": 1200.0,
+          "nearest_known_facility_id": "H002",
+          "nearest_known_network_distance_m": 1200.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 40.0,
+          "nearest_open_facility_id": "H003",
+          "nearest_network_distance_m": 2200.0,
+          "nearest_known_facility_id": "H003",
+          "nearest_known_network_distance_m": 2200.0,
+          "covering_facility_count": 2,
+          "scenario_time": "14:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 20.0,
+          "nearest_open_facility_id": "H003",
+          "nearest_network_distance_m": 2800.0,
+          "nearest_known_facility_id": "H003",
+          "nearest_known_network_distance_m": 2800.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        }
+      ]
+    },
+    {
+      "analysis": "coverage",
+      "time": "21:00",
+      "threshold_m": 3000.0,
+      "status": "complete",
+      "summary": {
+        "research_area": "pending_confirmation",
+        "scenario_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 3000.0,
+        "distance_method": "MapGIS/verified road-network distance input; never straight-line distance",
+        "total_population": 300.0,
+        "covered_population": 180.0,
+        "uncovered_population": 120.0,
+        "unknown_population": 0.0,
+        "coverage_rate": 60.0,
+        "is_complete": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "is_synthetic": true,
+        "warnings": []
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 100.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 1000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 1000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "21:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 80.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 2000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 2000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "21:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "coverage_status": "uncovered",
+          "covered": false,
+          "covered_population": 0.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 7000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 7000.0,
+          "covering_facility_count": 0,
+          "scenario_time": "21:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "coverage_status": "uncovered",
+          "covered": false,
+          "covered_population": 0.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 8000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 8000.0,
+          "covering_facility_count": 0,
+          "scenario_time": "21:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "coverage_status": "uncovered",
+          "covered": false,
+          "covered_population": 0.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 9000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 9000.0,
+          "covering_facility_count": 0,
+          "scenario_time": "21:00",
+          "threshold_m": 3000.0,
+          "district": "SYNTHETIC"
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 3000.0,
+      "k": 0,
+      "status": "complete",
+      "summary": {
+        "k": 0,
+        "candidate_count": 2,
+        "selected_facility_ids": [],
+        "baseline_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 3000.0,
+        "baseline_population": 180.0,
+        "optimized_population": 180.0,
+        "newly_covered_population": 0.0,
+        "baseline_rate": 60.0,
+        "optimized_rate": 60.0,
+        "solver_status": "Optimal",
+        "solver_message": "PuLP CBC optimal solution",
+        "is_synthetic": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "notes": [
+          "Selected sites are scenario-based potential extension candidates; selection is not evidence of consent or operational capacity.",
+          "The solver returns one optimal solution; equivalent facility sets may exist unless separately tested.",
+          "K=0; no candidate facilities are selected."
+        ]
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 3000.0,
+      "k": 1,
+      "status": "complete",
+      "summary": {
+        "k": 1,
+        "candidate_count": 2,
+        "selected_facility_ids": [
+          "H002"
+        ],
+        "baseline_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 3000.0,
+        "baseline_population": 180.0,
+        "optimized_population": 280.0,
+        "newly_covered_population": 100.0,
+        "baseline_rate": 60.0,
+        "optimized_rate": 93.33333333333333,
+        "solver_status": "Optimal",
+        "solver_message": "PuLP CBC optimal solution",
+        "is_synthetic": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "notes": [
+          "Selected sites are scenario-based potential extension candidates; selection is not evidence of consent or operational capacity.",
+          "The solver returns one optimal solution; equivalent facility sets may exist unless separately tested."
+        ]
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 3000.0,
+      "k": 2,
+      "status": "complete",
+      "summary": {
+        "k": 2,
+        "candidate_count": 2,
+        "selected_facility_ids": [
+          "H002",
+          "H003"
+        ],
+        "baseline_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 3000.0,
+        "baseline_population": 180.0,
+        "optimized_population": 300.0,
+        "newly_covered_population": 120.0,
+        "baseline_rate": 60.0,
+        "optimized_rate": 100.0,
+        "solver_status": "Optimal",
+        "solver_message": "PuLP CBC optimal solution",
+        "is_synthetic": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "notes": [
+          "Selected sites are scenario-based potential extension candidates; selection is not evidence of consent or operational capacity.",
+          "The solver returns one optimal solution; equivalent facility sets may exist unless separately tested."
+        ]
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 3000.0,
+      "k": 3,
+      "status": "infeasible",
+      "candidate_count": 2
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 3000.0,
+      "k": 5,
+      "status": "infeasible",
+      "candidate_count": 2
+    },
+    {
+      "analysis": "coverage",
+      "time": "14:00",
+      "threshold_m": 5000.0,
+      "status": "complete",
+      "summary": {
+        "research_area": "pending_confirmation",
+        "scenario_time": "14:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 5000.0,
+        "distance_method": "MapGIS/verified road-network distance input; never straight-line distance",
+        "total_population": 300.0,
+        "covered_population": 300.0,
+        "uncovered_population": 0.0,
+        "unknown_population": 0.0,
+        "coverage_rate": 100.0,
+        "is_complete": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "is_synthetic": true,
+        "warnings": []
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 100.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 1000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 1000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 80.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 2000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 2000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 60.0,
+          "nearest_open_facility_id": "H002",
+          "nearest_network_distance_m": 1200.0,
+          "nearest_known_facility_id": "H002",
+          "nearest_known_network_distance_m": 1200.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 40.0,
+          "nearest_open_facility_id": "H003",
+          "nearest_network_distance_m": 2200.0,
+          "nearest_known_facility_id": "H003",
+          "nearest_known_network_distance_m": 2200.0,
+          "covering_facility_count": 2,
+          "scenario_time": "14:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 20.0,
+          "nearest_open_facility_id": "H003",
+          "nearest_network_distance_m": 2800.0,
+          "nearest_known_facility_id": "H003",
+          "nearest_known_network_distance_m": 2800.0,
+          "covering_facility_count": 1,
+          "scenario_time": "14:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        }
+      ]
+    },
+    {
+      "analysis": "coverage",
+      "time": "21:00",
+      "threshold_m": 5000.0,
+      "status": "complete",
+      "summary": {
+        "research_area": "pending_confirmation",
+        "scenario_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 5000.0,
+        "distance_method": "MapGIS/verified road-network distance input; never straight-line distance",
+        "total_population": 300.0,
+        "covered_population": 180.0,
+        "uncovered_population": 120.0,
+        "unknown_population": 0.0,
+        "coverage_rate": 60.0,
+        "is_complete": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "is_synthetic": true,
+        "warnings": []
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 100.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 1000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 1000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "21:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "coverage_status": "covered",
+          "covered": true,
+          "covered_population": 80.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 2000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 2000.0,
+          "covering_facility_count": 1,
+          "scenario_time": "21:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "coverage_status": "uncovered",
+          "covered": false,
+          "covered_population": 0.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 7000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 7000.0,
+          "covering_facility_count": 0,
+          "scenario_time": "21:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "coverage_status": "uncovered",
+          "covered": false,
+          "covered_population": 0.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 8000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 8000.0,
+          "covering_facility_count": 0,
+          "scenario_time": "21:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "coverage_status": "uncovered",
+          "covered": false,
+          "covered_population": 0.0,
+          "nearest_open_facility_id": "H001",
+          "nearest_network_distance_m": 9000.0,
+          "nearest_known_facility_id": "H001",
+          "nearest_known_network_distance_m": 9000.0,
+          "covering_facility_count": 0,
+          "scenario_time": "21:00",
+          "threshold_m": 5000.0,
+          "district": "SYNTHETIC"
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 5000.0,
+      "k": 0,
+      "status": "complete",
+      "summary": {
+        "k": 0,
+        "candidate_count": 2,
+        "selected_facility_ids": [],
+        "baseline_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 5000.0,
+        "baseline_population": 180.0,
+        "optimized_population": 180.0,
+        "newly_covered_population": 0.0,
+        "baseline_rate": 60.0,
+        "optimized_rate": 60.0,
+        "solver_status": "Optimal",
+        "solver_message": "PuLP CBC optimal solution",
+        "is_synthetic": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "notes": [
+          "Selected sites are scenario-based potential extension candidates; selection is not evidence of consent or operational capacity.",
+          "The solver returns one optimal solution; equivalent facility sets may exist unless separately tested.",
+          "K=0; no candidate facilities are selected."
+        ]
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 5000.0,
+      "k": 1,
+      "status": "complete",
+      "summary": {
+        "k": 1,
+        "candidate_count": 2,
+        "selected_facility_ids": [
+          "H002"
+        ],
+        "baseline_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 5000.0,
+        "baseline_population": 180.0,
+        "optimized_population": 280.0,
+        "newly_covered_population": 100.0,
+        "baseline_rate": 60.0,
+        "optimized_rate": 93.33333333333333,
+        "solver_status": "Optimal",
+        "solver_message": "PuLP CBC optimal solution",
+        "is_synthetic": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "notes": [
+          "Selected sites are scenario-based potential extension candidates; selection is not evidence of consent or operational capacity.",
+          "The solver returns one optimal solution; equivalent facility sets may exist unless separately tested."
+        ]
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "baseline_covered": false,
+          "optimized_covered": false,
+          "gained_coverage": false
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 5000.0,
+      "k": 2,
+      "status": "complete",
+      "summary": {
+        "k": 2,
+        "candidate_count": 2,
+        "selected_facility_ids": [
+          "H002",
+          "H003"
+        ],
+        "baseline_time": "21:00",
+        "day_type": "weekday",
+        "service_type": "outpatient_pediatrics",
+        "threshold_m": 5000.0,
+        "baseline_population": 180.0,
+        "optimized_population": 300.0,
+        "newly_covered_population": 120.0,
+        "baseline_rate": 60.0,
+        "optimized_rate": 100.0,
+        "solver_status": "Optimal",
+        "solver_message": "PuLP CBC optimal solution",
+        "is_synthetic": true,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "notes": [
+          "Selected sites are scenario-based potential extension candidates; selection is not evidence of consent or operational capacity.",
+          "The solver returns one optimal solution; equivalent facility sets may exist unless separately tested."
+        ]
+      },
+      "by_grid": [
+        {
+          "grid_id": "G001",
+          "pop_0_14": 100.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G002",
+          "pop_0_14": 80.0,
+          "baseline_covered": true,
+          "optimized_covered": true,
+          "gained_coverage": false
+        },
+        {
+          "grid_id": "G003",
+          "pop_0_14": 60.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G004",
+          "pop_0_14": 40.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        },
+        {
+          "grid_id": "G005",
+          "pop_0_14": 20.0,
+          "baseline_covered": false,
+          "optimized_covered": true,
+          "gained_coverage": true
+        }
+      ]
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 5000.0,
+      "k": 3,
+      "status": "infeasible",
+      "candidate_count": 2
+    },
+    {
+      "analysis": "optimization",
+      "time": "21:00",
+      "threshold_m": 5000.0,
+      "k": 5,
+      "status": "infeasible",
+      "candidate_count": 2
+    }
+  ]
+}

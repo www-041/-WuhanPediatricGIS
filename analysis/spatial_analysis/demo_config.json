@@ -1,0 +1,18 @@
+{
+  "comparison": "demo_input/comparison.json",
+  "metadata": "demo_input/metadata.json",
+  "grid": {
+    "file": "demo_input/abstract_grids.geojson",
+    "crs": "EPSG:3857",
+    "dataset_version": "synthetic-fixture-v1",
+    "geometry_status": "synthetic"
+  },
+  "facilities": {
+    "file": "demo_input/abstract_facilities.geojson",
+    "crs": "EPSG:3857",
+    "dataset_version": "synthetic-fixture-v1"
+  },
+  "threshold_m": 3000,
+  "k": 1,
+  "output_kind": "synthetic"
+}

@@ -1,0 +1,6 @@
+shapely>=2.1,<3
+pyproj>=3.6,<4
+pyshp>=2.3,<4
+matplotlib>=3.8,<4
+pandas>=2,<4
+PuLP>=3.2,<3.3

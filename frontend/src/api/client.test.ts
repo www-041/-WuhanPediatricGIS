@@ -18,7 +18,7 @@ describe('typed API client', () => {
   it('turns structured API failures into readable errors', async () => {
     const fetcher = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'REAL_DATA_NOT_ACCEPTED', message_zh: '真实数据待接入' } }), { status: 409 }))
     const api = createApiClient(fetcher as typeof fetch)
-    await expect(api.getDataStatus('real_validated')).rejects.toMatchObject<ApiError>({ code: 'REAL_DATA_NOT_ACCEPTED', message: '真实数据待接入' })
+    await expect(api.getDataStatus('real_validated')).rejects.toMatchObject<Partial<ApiError>>({ code: 'REAL_DATA_NOT_ACCEPTED', message: '真实数据待接入' })
   })
 
   it('reports network failure without leaking a stack trace', async () => {

@@ -1,0 +1,52 @@
+{
+  "type": "FeatureCollection",
+  "data_label": "SYNTHETIC_TEST_ONLY",
+  "dataset_version": "synthetic-fixture-v1",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          500,
+          1900
+        ]
+      },
+      "properties": {
+        "facility_id": "H001",
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract marker, not a real hospital"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          3300,
+          1900
+        ]
+      },
+      "properties": {
+        "facility_id": "H002",
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract marker, not a real hospital"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          1900,
+          500
+        ]
+      },
+      "properties": {
+        "facility_id": "H003",
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract marker, not a real hospital"
+      }
+    }
+  ]
+}
