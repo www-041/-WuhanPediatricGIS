@@ -1,0 +1,22 @@
+import { ApiError } from './client'
+import type { Facility, GeoJsonCollection, ScenarioTime } from '../types/api'
+
+export interface ReferenceStatus {
+  state: 'ready' | 'pending'; data_label: string; is_synthetic: false; analysis_ready: false
+  dataset_version?: string; message_zh: string; population_total?: number
+  counts: Partial<Record<'facilities' | 'population' | 'roads' | 'study_area', number>>
+}
+async function request<T>(path: string): Promise<T> {
+  let response: Response
+  try { response = await fetch('/spatial-analysis/api/reference' + path) }
+  catch { throw new ApiError('真实图层服务暂不可用，请检查本地服务。', 'REFERENCE_UNAVAILABLE', 0) }
+  const data = await response.json().catch(() => ({ error: '图层服务返回错误' }))
+  if (!response.ok) throw new ApiError(data.error || '真实图层读取失败', 'REFERENCE_ERROR', response.status)
+  return data
+}
+export const referenceApi = {
+  status: () => request<ReferenceStatus>(''),
+  layer: (name: string) => request<GeoJsonCollection>('/layers/' + encodeURIComponent(name)),
+  facilities: (params: { q: string; district: string; time: ScenarioTime }) => request<{ count: number; items: Facility[] }>('/facilities?' + new URLSearchParams(params)),
+  facility: (id: string) => request<Facility>('/facilities/' + encodeURIComponent(id)),
+}

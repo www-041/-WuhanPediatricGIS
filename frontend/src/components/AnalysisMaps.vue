@@ -1,0 +1,106 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Map from 'ol/Map'
+import View from 'ol/View'
+import Feature from 'ol/Feature'
+import Point from 'ol/geom/Point'
+import GeoJSON from 'ol/format/GeoJSON'
+import TileLayer from 'ol/layer/Tile'
+import VectorLayer from 'ol/layer/Vector'
+import OSM from 'ol/source/OSM'
+import VectorSource from 'ol/source/Vector'
+import { Fill, Stroke, Style, Circle as CircleStyle, Text } from 'ol/style'
+import { boundingExtent } from 'ol/extent'
+import { points, statusColors } from '../api/spatialAnalysis'
+import type { AnalysisView, SpatialResult } from '../api/spatialAnalysis'
+
+const props = defineProps<{ data: SpatialResult; view: AnalysisView; selectedId: string }>()
+const emit = defineEmits<{ select: [id: string] }>()
+const targets = ref<Record<string, HTMLDivElement | null>>({})
+const panels = computed(() => props.view === 'daynight'
+  ? [{ title: '14:00 日间', column: 'day_status' }, { title: '21:00 夜间', column: 'night_status' }]
+  : props.view === 'gaps' ? [{ title: '21:00 夜间缺口', column: 'night_status' }]
+    : [{ title: 'K = 0 夜间基线', column: 'night_status' }, { title: `K = ${props.data.k ?? '—'} 优化后`, column: 'optimization_class' }])
+let maps: Map[] = []
+let gridLayers: VectorLayer<VectorSource>[] = []
+let observer: ResizeObserver | undefined
+let buildGeneration = 0
+let mounted = false
+let fitted = false
+let sharedView: View | undefined
+const format = new GeoJSON()
+
+function dispose() {
+  observer?.disconnect()
+  observer = undefined
+  for (const map of maps) { map.setTarget(undefined); map.dispose() }
+  maps = []; gridLayers = []; sharedView = undefined; fitted = false
+}
+function resizeAndFit() {
+  for (const map of maps) map.updateSize()
+  if (fitted || !maps.length || !sharedView) return
+  const sizes = maps.map(map => map.getSize())
+  if (sizes.some(size => !size || !size[0] || !size[1])) return
+  const coordinates = props.data.grids.flatMap(g => points(g.geometry)).concat(props.data.selected_facilities.map(f => f.coordinates))
+  sharedView.fit(boundingExtent(coordinates), { size: [Math.min(...sizes.map(s => s![0]!)), Math.min(...sizes.map(s => s![1]!))], padding: [25, 25, 25, 25], maxZoom: 14 })
+  fitted = true
+}
+async function rebuild() {
+  const generation = ++buildGeneration
+  dispose()
+  await nextTick()
+  if (!mounted || generation !== buildGeneration) return
+  sharedView = new View({ projection: 'EPSG:3857', center: [12730000, 3570000], zoom: 11 })
+  for (const panel of panels.value) {
+    const target = targets.value[panel.column]
+    if (!target) continue
+    const features = format.readFeatures({ type: 'FeatureCollection', features: props.data.grids.map(g => ({ type: 'Feature', ...g })) }, { dataProjection: props.data.map_crs || 'EPSG:3857', featureProjection: 'EPSG:3857' })
+    const gridLayer = new VectorLayer({ source: new VectorSource({ features }), style: feature => {
+      const state = String(feature.get(panel.column))
+      const selected = feature.get('grid_id') === props.selectedId
+      return new Style({ fill: new Fill({ color: (statusColors[state] || statusColors.unknown) + 'b8' }), stroke: new Stroke({ color: selected ? '#102c4c' : '#ffffffcc', width: selected ? 3 : 1 }) })
+    } })
+    const overlays: VectorLayer<VectorSource>[] = [gridLayer]
+    if (props.view === 'gaps') {
+      const regions = format.readFeatures({ type: 'FeatureCollection', features: Object.entries(props.data.region_geometries).map(([id, geometry]) => ({ type: 'Feature', geometry, properties: { region_id: id } })) }, { dataProjection: props.data.map_crs || 'EPSG:3857', featureProjection: 'EPSG:3857' })
+      overlays.push(new VectorLayer({ source: new VectorSource({ features: regions }), style: new Style({ stroke: new Stroke({ color: '#843e52', width: 2, lineDash: [6, 4] }) }) }))
+    }
+    if (panel.column === 'optimization_class') {
+      const facilities = props.data.selected_facilities.map(f => new Feature({ geometry: new Point(f.coordinates), facility_id: f.id }))
+      overlays.push(new VectorLayer({ source: new VectorSource({ features: facilities }), style: feature => new Style({ image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#173d66' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(feature.get('facility_id')), offsetY: -15, font: '600 11px sans-serif', fill: new Fill({ color: '#153552' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) }))
+    }
+    const map = new Map({ target, view: sharedView, layers: [new TileLayer({ source: new OSM(), opacity: .7 }), ...overlays] })
+    map.on('singleclick', event => {
+      map.forEachFeatureAtPixel(event.pixel, feature => { const id = feature.get('grid_id'); if (id) { emit('select', String(id)); return true } return undefined }, { layerFilter: layer => layer === gridLayer })
+    })
+    maps.push(map); gridLayers.push(gridLayer)
+  }
+  observer = new ResizeObserver(resizeAndFit)
+  for (const target of Object.values(targets.value)) if (target) observer.observe(target)
+  resizeAndFit()
+}
+onMounted(() => { mounted = true; void rebuild() })
+watch(() => [props.data.revision, props.view], () => { if (mounted) void rebuild() })
+watch(() => props.selectedId, () => { for (const layer of gridLayers) layer.changed() })
+onBeforeUnmount(() => { mounted = false; ++buildGeneration; dispose() })
+</script>
+
+<template>
+  <div class="real-analysis-maps" :class="{ single: view === 'gaps' }">
+    <figure v-for="panel in panels" :key="panel.column">
+      <figcaption>{{ panel.title }}</figcaption>
+      <div :ref="element => { targets[panel.column] = element as HTMLDivElement | null }" class="real-analysis-map" role="application" :aria-label="panel.title + '真实地图'" />
+    </figure>
+  </div>
+  <p class="analysis-map-caption">{{ view === 'gaps' ? '点击地图网格或区域排名查看缺口。' : '两幅地图同步缩放和平移；点击网格或下方明细查看结果。' }}</p>
+</template>
+
+<style scoped>
+.real-analysis-maps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.real-analysis-maps.single { grid-template-columns: 1fr; }
+figure { margin: 0; min-width: 0; overflow: hidden; border: 1px solid #dce4eb; border-radius: 6px; background: #f1f5f9; }
+figcaption { padding: 9px 10px; border-bottom: 1px solid #dfe7ef; color: #38516b; font-size: 11px; font-weight: 600; }
+.real-analysis-map { width: 100%; height: 340px; }
+.analysis-map-caption { color: #718096; font-size: 10px; line-height: 1.6; margin: 7px 0; }
+@media (max-width: 700px) { .real-analysis-maps { grid-template-columns: 1fr; } }
+</style>
