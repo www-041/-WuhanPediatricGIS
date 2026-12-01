@@ -1,0 +1,187 @@
+{
+  "type": "FeatureCollection",
+  "dataset_version": "synthetic-fixture-v1",
+  "data_label": "SYNTHETIC_TEST_ONLY",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0,
+              1400
+            ],
+            [
+              1000,
+              1400
+            ],
+            [
+              1000,
+              2400
+            ],
+            [
+              0,
+              2400
+            ],
+            [
+              0,
+              1400
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "grid_id": "G001",
+        "pop_0_14": 100,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract testing geometry; not Wuhan grid"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              1400,
+              1400
+            ],
+            [
+              2400,
+              1400
+            ],
+            [
+              2400,
+              2400
+            ],
+            [
+              1400,
+              2400
+            ],
+            [
+              1400,
+              1400
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "grid_id": "G002",
+        "pop_0_14": 80,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract testing geometry; not Wuhan grid"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              2800,
+              1400
+            ],
+            [
+              3800,
+              1400
+            ],
+            [
+              3800,
+              2400
+            ],
+            [
+              2800,
+              2400
+            ],
+            [
+              2800,
+              1400
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "grid_id": "G003",
+        "pop_0_14": 60,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract testing geometry; not Wuhan grid"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              0,
+              0
+            ],
+            [
+              1000,
+              0
+            ],
+            [
+              1000,
+              1000
+            ],
+            [
+              0,
+              1000
+            ],
+            [
+              0,
+              0
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "grid_id": "G004",
+        "pop_0_14": 40,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract testing geometry; not Wuhan grid"
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              1400,
+              0
+            ],
+            [
+              2400,
+              0
+            ],
+            [
+              2400,
+              1000
+            ],
+            [
+              1400,
+              1000
+            ],
+            [
+              1400,
+              0
+            ]
+          ]
+        ]
+      },
+      "properties": {
+        "grid_id": "G005",
+        "pop_0_14": 20,
+        "data_label": "SYNTHETIC_TEST_ONLY",
+        "note": "Abstract testing geometry; not Wuhan grid"
+      }
+    }
+  ]
+}
