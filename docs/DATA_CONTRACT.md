@@ -14,8 +14,13 @@ CSV files use UTF-8 or UTF-8 BOM. Headers use the exact English spelling below. 
 | `lon`, `lat` | decimal degrees | WGS84; longitude -180..180, latitude -90..90 |
 | `out14`, `out21` | `0`, `1`, blank | Weekday ordinary pediatric outpatient only; blank means unknown, never open |
 | `eligible_extension` | optional `0`, `1`, blank | Must be reviewed; candidates with `out21=1` are excluded |
+| `age_min`, `age_max` | integer years, blank | Admitting age range. `0 <= age_min <= age_max <= 18`; both fields blank when `age_status=未知` |
+| `age_status` | `核实`, `推定`, `未知` | `核实` = stated in the source table; `推定` = inferred from public statements or same-category facilities and **must not be cited as measured**; `未知` = neither |
+| `age_confidence` | `高`, `中`, `低`, blank | Only meaningful when `age_status=推定`; blank for `核实`/`未知`. Downstream age-stratified results must report this |
 
-Example: `H001,Example Facility,Example District,114.0000,30.0000,1,0,1`. Replace every example with validated data before research use.
+Example: `H001,Example Facility,Example District,114.0000,30.0000,1,0,1,0,14,核实,`. Replace every example with validated data before research use.
+
+Age fields are optional as a group: a producer that cannot supply an age range leaves `age_min`/`age_max` blank and sets `age_status=未知`. A consumer must filter on `age_status=核实` when a measured age range is required, and must not treat inferred values as observed. `hospital_schedule.csv` only carries facilities whose age range is `核实`.
 
 ### `population_points.csv`
 
