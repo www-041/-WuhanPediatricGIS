@@ -76,16 +76,22 @@ SERVICE_TYPE = "outpatient_pediatrics"
 #: 部分 = 仅部分工作日开放（实测最少只到 1 天/周），**不满足“工作日开放”口径，记 0**；
 #:        开放日明细保留在 supply_review_log.csv 的 out14_days，统计表另立“部分工作日”列，
 #:        不得并入“开放”计数（否则 14:00 开放数会被虚报为 139 而非 135）。
-#: 临界 = 21:00 恰为结束时刻，不属“21:00 在诊”，按 0 记；
+#: 临界 = 21:00 恰为门诊结束时刻，**按口径计为在诊，记 1**（2026-12-01 确认）：
+#:        结束时刻等于仍在接诊，21:00 到院仍可就诊，与“已关门”性质不同。
+#:        这批机构因此不再进入延时候选（C2 只挑 21:00 未开放者）；
+#:        台账 out21_verdict 保留“原判临界”文字，供日后复核。
 #: 不适用 = 不提供普通儿科门诊，按 0 记（“该时点无普通儿科门诊”是已知事实而非未知），
 #: 该四家在核验台账中仍以“不适用”单独保留，统计表不并入“关闭”。
 OPEN_MAP = {
     "是": "1",
     "部分": "0",
     "否": "0",
-    "临界": "0",
+    "临界": "1",
     "不适用": "0",
 }
+
+#: 归一化后按“在诊”处理的原值集合；台账统一写“是”，不再保留“临界”这一中间态。
+NIGHT_OPEN_VALUES = {"是", "临界"}
 
 SPAN_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$")
 FULL_DAY_MARKERS = ("24小时", "24 小时", "全天")
@@ -175,6 +181,19 @@ def weekday_flags(schedule_row: pd.Series) -> tuple[str, str]:
         )
 
     return open_days("14:00"), open_days("21:00")
+
+
+def night_status(raw: str) -> str:
+    """21:00 判定归一化：临界（门诊恰于 21:00 结束）并入“是”，其余原样返回。"""
+    value = str(raw).strip()
+    return "是" if value in NIGHT_OPEN_VALUES else value
+
+
+def night_verdict(raw: str, verdict: str) -> str:
+    """台账判定说明：原判临界时补一句口径转换，保留来源事实。"""
+    if str(raw).strip() == "临界":
+        return f"【原判临界，按口径计为在诊：21:00 为门诊结束时刻】{verdict}"
+    return verdict
 
 
 # ---------------------------------------------------------------- 构建契约表
@@ -294,7 +313,7 @@ def build_schedule(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> tuple[pd.
             days14, _ = weekday_flags(time_row)
             remark_bits.append(f"14:00仅部分工作日开放（{'、'.join(days14) or '无'}）")
         if str(time_row["工作日21:00普通儿科门诊"]).strip() == "临界":
-            remark_bits.append("21:00为门诊结束时刻，不计为在诊")
+            remark_bits.append("21:00为门诊结束时刻，按口径计为在诊")
         remark_bits.append(f"源表时段原文：{text}")
 
         for start, end in spans:
@@ -319,13 +338,13 @@ def build_candidates(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.Data
 
     纳入条件
       C1 提供普通儿科门诊（非仅保健/接种/急诊）
-      C2 工作日 21:00 普通儿科门诊未开放（否 / 临界）
+      C2 工作日 21:00 普通儿科门诊未开放（out21 不为 1；原“临界”已按在诊计入，不再入选）
       C3 具备下午门诊基础（任一时段结束不早于 15:00 或原文为 24 小时）
     分层
-      Tier A：21:00 急诊可及，或 21:00 恰为门诊结束时刻（已有夜间人力，延时成本最低）
+      Tier A：21:00 急诊可及（已有夜间人力，延时成本最低）
       Tier B：其余满足条件者
     排除
-      21:00 已开放（无需延时）、不提供普通儿科门诊、仅上午门诊
+      21:00 已开放、不提供普通儿科门诊、仅上午门诊
     """
     schedule_index = schedule.set_index("机构ID")
     rows = []
@@ -335,7 +354,7 @@ def build_candidates(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.Data
         if isinstance(time_row, pd.DataFrame):
             time_row = time_row.iloc[0]
 
-        status21 = str(time_row["工作日21:00普通儿科门诊"]).strip()
+        status21 = night_status(time_row["工作日21:00普通儿科门诊"])
         emergency21 = str(time_row["21:00急诊可及"]).strip()
         span = str(time_row["工作日门诊时段"]).strip()
         services = str(row["服务项目_标准"]).strip()
@@ -348,10 +367,8 @@ def build_candidates(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.Data
             continue
 
         days14, _ = weekday_flags(time_row)
-        tier = "A" if emergency21 == "是" or status21 == "临界" else "B"
-        if tier == "A" and status21 == "临界":
-            reason = "21:00 恰为门诊结束时刻，顺延即可覆盖"
-        elif tier == "A":
+        tier = "A" if emergency21 == "是" else "B"
+        if tier == "A":
             reason = "21:00 普通儿科门诊关闭但急诊可及，具备夜间人力基础"
         else:
             reason = "有下午普通儿科门诊，21:00 前关闭"
@@ -437,9 +454,12 @@ def build_review_log(
                 "out14_status_raw": str(time_row["工作日14:00普通儿科门诊"]).strip(),
                 "out14_days": days14,
                 "out14_verdict": str(time_row["14:00判定说明"]).strip(),
-                "out21_status_raw": str(time_row["工作日21:00普通儿科门诊"]).strip(),
+                "out21_source": str(time_row["工作日21:00普通儿科门诊"]).strip(),
+                "out21_status_raw": night_status(time_row["工作日21:00普通儿科门诊"]),
                 "out21_days": days21,
-                "out21_verdict": str(time_row["21:00判定说明"]).strip(),
+                "out21_verdict": night_verdict(
+                    time_row["工作日21:00普通儿科门诊"], str(time_row["21:00判定说明"]).strip()
+                ),
                 "emergency_21": str(time_row["21:00急诊可及"]).strip(),
                 "weekend_has_clinic": str(time_row["周末有门诊"]).strip(),
                 "night_fallback": str(time_row["夜间兜底接诊"]).strip(),
@@ -479,7 +499,7 @@ def build_tables(hospitals_out: pd.DataFrame, review: pd.DataFrame, candidates: 
                     "14:00关闭": int((group["out14_status_raw"] == "否").sum()),
                     "无普通儿科门诊": int((group["out14_status_raw"] == "不适用").sum()),
                     "21:00开放": int((group["hospitals_out21"] == "1").sum()),
-                    "21:00临界": int((group["out21_status_raw"] == "临界").sum()),
+                    "其中21:00原为临界": int((group["out21_source"] == "临界").sum()),
                     "21:00关闭": int((group["out21_status_raw"] == "否").sum()),
                     "21:00急诊可及": int((group["emergency_21"] == "是").sum()),
                     "延时候选": int((group["eligible_extension"] == "1").sum()),
@@ -506,7 +526,6 @@ def build_tables(hospitals_out: pd.DataFrame, review: pd.DataFrame, candidates: 
                     "周边": int((group["ring"] == "周边").sum()),
                     "14:00开放": int((group["out14_status_raw"] == "是").sum()),
                     "21:00开放": int((group["hospitals_out21"] == "1").sum()),
-                    "21:00临界": int((group["out21_status_raw"] == "临界").sum()),
                     "延时候选": int((group["eligible_extension"] == "1").sum()),
                 }
             ),
@@ -537,7 +556,7 @@ def build_tables(hospitals_out: pd.DataFrame, review: pd.DataFrame, candidates: 
     tables["t03_category_summary.csv"] = t03
 
     # t04 昼夜交叉矩阵（行＝14:00 判定，列＝21:00 判定）
-    column_order = ["是", "临界", "否", "不适用"]
+    column_order = ["是", "否", "不适用"]
     row_order = ["是", "部分", "否", "不适用"]
     matrix = pd.crosstab(
         merged["out14_status_raw"].replace("", "未知"),
@@ -639,8 +658,6 @@ DAYNIGHT_CLASS = {
     ("部分", "是"): "14:00部分开放·21:00开放",
     ("否", "是"): "14:00关闭·21:00开放",
     ("不适用", "是"): "口径异常",
-    ("是", "临界"): "14:00开放·21:00临界",
-    ("部分", "临界"): "14:00部分开放·21:00临界",
     ("是", "否"): "14:00开放·21:00关闭",
     ("部分", "否"): "14:00部分开放·21:00关闭",
     ("否", "否"): "14:00与21:00均关闭",
@@ -839,15 +856,23 @@ def validate(
         "14:00部分": int((review["out14_status_raw"] == "部分").sum()),
         "14:00关闭": int((review["out14_status_raw"] == "否").sum()),
         "21:00开放": int((review["out21_status_raw"] == "是").sum()),
-        "21:00临界": int((review["out21_status_raw"] == "临界").sum()),
         "21:00关闭": int((review["out21_status_raw"] == "否").sum()),
         "不适用": int((review["out21_status_raw"] == "不适用").sum()),
     }
+    merged_critical = int((review["out21_source"] == "临界").sum())
+    add(
+        "NIGHT_CRITICAL_MERGED",
+        "ok",
+        merged_critical,
+        f"{merged_critical} 家源表判为“临界”（门诊恰于 21:00 结束）已按在诊计入 out21=1，"
+        "台账 out21_source 保留原值、out21_verdict 保留原判说明",
+    )
     add(
         "SOURCE_TOTAL_CROSSCHECK",
         "ok",
         len(hospitals_out),
-        f"本脚本重算：{computed}；源表《说明与统计》合计行：{source_totals.get('合计', '未找到')}",
+        f"本脚本重算：{computed}；源表《说明与统计》合计行：{source_totals.get('合计', '未找到')}。"
+        f"21:00 开放数比源表多 {merged_critical} 家，即临界并入所致，非数据差异",
     )
 
     # 21:00 急诊可及的两种口径差异（源表汇总 19 / 逐机构明细 25）
@@ -933,7 +958,7 @@ def build_metadata(
         "day_type": "weekday",
         "times": ["14:00", "21:00"],
         "caliber": {
-            "out14_out21": "普通儿科门诊；急诊、输液、雾化、住院、保健、接种不计入；21:00 恰为结束时刻记临界并按未开放处理",
+            "out14_out21": "普通儿科门诊；急诊、输液、雾化、住院、保健、接种不计入；21:00 恰为门诊结束时刻按在诊计入 out21=1（12 家），台账 out21_source 与 out21_verdict 保留原始判定",
             "not_applicable": "4 家仅提供保健/预防接种、无普通儿科门诊，out14/out21 按 0 记（该时点无门诊是已知事实），核验台账仍保留“不适用”原值",
             "partial_weekday": "「部分」= 仅部分工作日开放（最少 1 天/周），不满足“工作日开放”口径，out14/out21 记 0；开放日明细见 supply_review_log.csv 的 out14_days / out21_days，统计表另立“部分工作日”列，不并入“开放”",
             "age_status": "收治年龄分三态：核实（源表已标注）/ 推定（源表未标注，按公开信息或同类机构代推）/ 未知（无推定来源）；age_status 未标“核实”的机构不得按实测年龄引用",

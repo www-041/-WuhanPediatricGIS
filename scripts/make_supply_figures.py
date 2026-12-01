@@ -392,7 +392,6 @@ def figure_02(features: list[dict], out: Path, ring) -> Path:
     handles = [
         Line2D([0], [0], marker="o", color="none", markerfacecolor="#B2182B", markeredgecolor="white", markersize=9, label="开放"),
         Line2D([0], [0], marker="o", color="none", markerfacecolor="#EF8A62", markeredgecolor="#7F2704", markersize=8, label="仅部分工作日开放（不计入开放）"),
-        Line2D([0], [0], marker="D", color="none", markerfacecolor="#EF8A62", markeredgecolor="#7F2704", markersize=7.5, label="21:00 临界（门诊恰于 21:00 结束）"),
         Line2D([0], [0], marker="s", color="none", markerfacecolor="#D9D9D9", markeredgecolor="white", markersize=8, label="关闭"),
         Line2D([0], [0], marker="x", color="#7F7F7F", markersize=8, label="不提供普通儿科门诊"),
     ]
@@ -405,15 +404,22 @@ def figure_02(features: list[dict], out: Path, ring) -> Path:
         bbox_to_anchor=(0.5, 0.098),
     )
     fig.suptitle("图02  昼夜儿科门诊开放机构对比（工作日；同范围、同尺度）", fontsize=12.5, fontweight="bold", y=0.975)
-    fig.text(
-        0.5,
-        0.062,
-        "14:00 开放 135 家 · 仅部分工作日开放 4 家（不计入）· 关闭 4 家 · 无普通儿科门诊 4 家"
-        "　‖　21:00 开放 22 家 · 临界 12 家 · 关闭 109 家 · 无普通儿科门诊 4 家",
-        fontsize=8.4,
-        ha="center",
-        color="#B2182B",
+    def panel_count(field: str, value: str) -> int:
+        return sum(1 for item in features if item["properties"].get(field, "") == value)
+
+    caption14 = (
+        f"14:00 开放 {panel_count('MAP02_PANEL14', '是')} 家 · "
+        f"仅部分工作日开放 {panel_count('MAP02_PANEL14', '部分')} 家（不计入）· "
+        f"关闭 {panel_count('MAP02_PANEL14', '否')} 家 · "
+        f"无普通儿科门诊 {panel_count('MAP02_PANEL14', '不适用')} 家"
     )
+    caption21 = (
+        f"21:00 开放 {panel_count('MAP02_PANEL21', '是')} 家 · "
+        f"关闭 {panel_count('MAP02_PANEL21', '否')} 家 · "
+        f"无普通儿科门诊 {panel_count('MAP02_PANEL21', '不适用')} 家"
+        "（21:00 恰为门诊结束时刻者已计入开放）"
+    )
+    fig.text(0.5, 0.062, f"{caption14}　‖　{caption21}", fontsize=8.4, ha="center", color="#B2182B")
     fig.text(0.012, 0.036, SOURCE_NOTE, fontsize=7.0, color="#555555", ha="left")
     fig.text(
         0.012,
