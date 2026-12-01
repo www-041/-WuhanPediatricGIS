@@ -1,4 +1,4 @@
-﻿param([switch]$SkipExport)
+param([switch]$SkipExport)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -96,3 +96,4 @@ try {
 }
 foreach ($port in $api,$web,$analysis) { Assert-DevPortFree $port }
 Write-Output 'M4 integration smoke checks passed.'
+

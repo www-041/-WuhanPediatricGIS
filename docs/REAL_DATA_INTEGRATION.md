@@ -92,3 +92,29 @@ For the current M3.1 candidate input package and MapGIS OD task workflow, follow
 .\.venv\Scripts\python.exe -m scripts.export_synthetic_scenarios
 ```
 
+
+### 2026-12-01 本机后端接入复核
+
+已用仓库 build_supply_dataset.py 和本地原始医院包生成 data/processed/supply_v2026-11-19，保留默认 REAL_PENDING_REVIEW 标签。输出147家医院、81条服务时段、119家模拟延时候选（A层28、B层91）。脚本校验通过，112个告警计数来自2类提示，分别为25条急诊口径提示和87家时段表缺失提示。
+
+独立核对医院ID唯一、候选名单与 eligible_extension 完全一致、候选均为夜间关闭、服务时间表外键有效。60家有时段记录的机构按左闭右开时间区间核对14:00和21:00快照，未发现差异。详细结果保存在同目录 backend_intake_check.json。
+
+需要与供给组统一一个统计差异。生成的 hospitals.csv 中 out14=1 为139家，包括135家“开放”和4家“部分工作日开放”。SUPPLY_ACCEPTANCE.md 的135家汇总及83.7%昼夜下降幅度采用了排除部分工作日机构的口径。当前模型直接使用快照字段，会纳入这4家。正式报告与模型需要统一口径，原始值已保留。
+
+正式计算仍待同版本人口表和验收道路矩阵。供给侧 metadata 的 distance_unit=km 和 distance_method=points_to_boundary_shortest 描述圈层距离，合并模型数据时需要另建米制道路距离元数据。119家为规则筛选的模拟候选，尚需组内确认；5家24小时口径和87家年龄未知仍需保留局限说明。
+
+### 2026-12-01 陈淼本机端到端联调
+
+当前 main 提交 ee1f98c。补齐空间分析依赖及 rasterio，使用项目内 .npm-cache 完成 npm ci。后端 pytest 79项通过，空间分析 unittest 49项通过，前端33项通过，TypeScript检查与生产构建通过。
+
+Test-DevIntegration.ps1 完整执行成功，包含网页与两条服务代理、正式缺数据 pending、合成昼夜覆盖300/180、K=0/1/2覆盖180/280/300、业务JSON导入空间工作台、混版拒绝且保留原状态、专题图ZIP下载及内容检查、服务独立停用和端口释放。测试服务已停止。该脚本仅检查ZIP中存在网格图层及至少一张图09—11 PNG，本次未进行浏览器视觉或图件版式验收。
+
+本机 Node v24.14.1，安装时 abbrev/nopt 提示所支持24.x版本至少为24.15.0；本次安装、测试、构建与联调均成功。复现时建议按M4说明使用24.15或更新24.x。真实道路矩阵与正式审批仍待交付。
+
+运行日志位于 outputs/dev/smoke-2c35182851424f49962eab45014d6637-ffbc47fda16d4f959512b7e2d03d10ac/。
+
+### 导出成果复核补充
+
+2026-12-01 已生成 outputs/chen_miao_visual_check，逐张检查合成图09、10、11，中文标题、图例、网格编号、数据标签和人口统计清晰可读。图09昼夜300/180、图10未覆盖120、图11优化180到280新增100，与合成模型一致。该目录同时保留CSV、GeoJSON、Shapefile、输入来源和统计JSON。图件当前180 dpi，属于合成联调样例；正式图件需按任务书用真实验收数据并完成制图要求。
+
+加强 Test-DevIntegration.ps1 的下载检查，要求图09、10、11及网格GeoJSON全部存在，避免仅一张图存在就通过。
