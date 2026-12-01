@@ -13,7 +13,8 @@
 输出
 ----
 --out 版本目录，写入
-    hospitals.csv                 契约表：facility_id,name,district,lon,lat,out14,out21,eligible_extension
+    hospitals.csv                 契约表：facility_id,name,district,lon,lat,out14,out21,
+                                  eligible_extension,age_min,age_max,age_status,age_confidence
     hospital_schedule.csv         契约表：已知收治年龄机构的工作日门诊时段
     extension_candidates.csv      延时服务候选名单（模拟资格，不代表机构同意延时）
     supply_review_log.csv         147 条逐机构核验台账（A01–A05 证据）
@@ -52,6 +53,10 @@ HOSPITAL_COLUMNS = [
     "out14",
     "out21",
     "eligible_extension",
+    "age_min",
+    "age_max",
+    "age_status",
+    "age_confidence",
 ]
 SCHEDULE_COLUMNS = [
     "facility_id",
@@ -67,13 +72,16 @@ SCHEDULE_COLUMNS = [
 SERVICE_TYPE = "outpatient_pediatrics"
 
 #: 清洗表中「14:00 / 21:00 普通儿科门诊」四态到契约 out14/out21 的映射。
-#: 部分 = 仅部分工作日开放，仍按“开放”记 1，逐日明细见 supply_review_log.csv；
+#: 是   = 每个工作日该时点均在诊，记 1；
+#: 部分 = 仅部分工作日开放（实测最少只到 1 天/周），**不满足“工作日开放”口径，记 0**；
+#:        开放日明细保留在 supply_review_log.csv 的 out14_days，统计表另立“部分工作日”列，
+#:        不得并入“开放”计数（否则 14:00 开放数会被虚报为 139 而非 135）。
 #: 临界 = 21:00 恰为结束时刻，不属“21:00 在诊”，按 0 记；
 #: 不适用 = 不提供普通儿科门诊，按 0 记（“该时点无普通儿科门诊”是已知事实而非未知），
 #: 该四家在核验台账中仍以“不适用”单独保留，统计表不并入“关闭”。
 OPEN_MAP = {
     "是": "1",
-    "部分": "1",
+    "部分": "0",
     "否": "0",
     "临界": "0",
     "不适用": "0",
@@ -84,6 +92,17 @@ FULL_DAY_MARKERS = ("24小时", "24 小时", "全天")
 
 #: 下午门诊判定：任一段门诊结束时间不早于 15:00，视为具备延时基础。
 AFTERNOON_END_MINUTES = 15 * 60
+
+#: 收治年龄三态。**推定值不是核实值**，任何按年龄分层的结论都必须带 age_status 一起呈现。
+#: 核实 = 源表《医院清洗表》的「收治年龄下限/上限」已标注（60 家）；
+#: 推定 = 源表未标注，按 docs/SUPPLY_ACCEPTANCE.md §3.2 的规则从公开信息或同类机构代推（87 家）；
+#: 未知 = 既未标注也无推定来源（仅当不提供 --age-inference 时出现）。
+AGE_STATUS_VERIFIED = "核实"
+AGE_STATUS_INFERRED = "推定"
+AGE_STATUS_UNKNOWN = "未知"
+AGE_STATUS_DOMAIN = {AGE_STATUS_VERIFIED, AGE_STATUS_INFERRED, AGE_STATUS_UNKNOWN}
+AGE_BLANK_MARKS = {"", "—", "-", "--", "nan", "None"}
+AGE_UPPER_LIMIT = 18  #: 儿科收治上限的经验上界（源表 60 家最大值即 18 岁）
 
 
 # ---------------------------------------------------------------- 读入清洗结果
@@ -161,7 +180,53 @@ def weekday_flags(schedule_row: pd.Series) -> tuple[str, str]:
 # ---------------------------------------------------------------- 构建契约表
 
 
-def build_hospitals(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.DataFrame:
+def load_age_inference(path: Path | None) -> dict[str, dict]:
+    """读取收治年龄推定表（scripts/infer_admitting_age.py 的产物）。
+
+    文件缺省或不存在时返回空字典，87 家回落为「未知」，不阻断构建——
+    推定表由本地真实数据派生，按 CONTRIBUTING.md 不进入公开仓库。
+    """
+    if path is None or not Path(path).exists():
+        return {}
+    frame = pd.read_csv(path, dtype=str, encoding="utf-8-sig").fillna("")
+    index: dict[str, dict] = {}
+    for _, row in frame.iterrows():
+        facility_id = str(row.get("机构ID", "")).strip()
+        low = str(row.get("推定下限", "")).strip()
+        high = str(row.get("推定上限", "")).strip()
+        if not facility_id or low in AGE_BLANK_MARKS or high in AGE_BLANK_MARKS:
+            continue
+        index[facility_id] = {
+            "age_min": low,
+            "age_max": high,
+            "age_confidence": str(row.get("置信度", "")).strip(),
+            "age_rule": str(row.get("规则", "")).strip(),
+        }
+    return index
+
+
+def resolve_age(row: pd.Series, inferred: dict[str, dict]) -> dict[str, str]:
+    """单家机构的收治年龄：源表已标注优先，其次是推定表，最后是未知。"""
+    facility_id = str(row["机构ID"]).strip()
+    low = str(row["收治年龄下限"]).strip()
+    high = str(row["收治年龄上限"]).strip()
+    if low not in AGE_BLANK_MARKS and high not in AGE_BLANK_MARKS:
+        return {"age_min": low, "age_max": high, "age_status": AGE_STATUS_VERIFIED, "age_confidence": ""}
+    if facility_id in inferred:
+        guess = inferred[facility_id]
+        return {
+            "age_min": guess["age_min"],
+            "age_max": guess["age_max"],
+            "age_status": AGE_STATUS_INFERRED,
+            "age_confidence": guess["age_confidence"],
+        }
+    return {"age_min": "", "age_max": "", "age_status": AGE_STATUS_UNKNOWN, "age_confidence": ""}
+
+
+def build_hospitals(
+    hospitals: pd.DataFrame, schedule: pd.DataFrame, inferred: dict[str, dict] | None = None
+) -> pd.DataFrame:
+    inferred = inferred or {}
     schedule_index = schedule.set_index("机构ID")
     rows = []
     for _, row in hospitals.iterrows():
@@ -181,6 +246,7 @@ def build_hospitals(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.DataF
                 "out14": OPEN_MAP.get(str(time_row["工作日14:00普通儿科门诊"]).strip(), ""),
                 "out21": OPEN_MAP.get(str(time_row["工作日21:00普通儿科门诊"]).strip(), ""),
                 "eligible_extension": "0",
+                **resolve_age(row, inferred),
             }
         )
     return pd.DataFrame(rows, columns=HOSPITAL_COLUMNS)
@@ -309,7 +375,9 @@ def build_candidates(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.Data
                 "position_precision": str(row["定位精度等级"]).strip(),
                 "age_min": str(row["收治年龄下限"]).strip(),
                 "age_max": str(row["收治年龄上限"]).strip(),
-                "note": "模拟资格；机构是否同意延时须另行核实，不得视为已承诺",
+                "note": "模拟资格；机构是否同意延时须另行核实，不得视为已承诺"
+                if days14 in ("", "一二三四五")
+                else f"模拟资格；且 14:00 门诊仅 {days14} 开放，延时前须先确认能否形成稳定门诊基础",
             }
         )
     return pd.DataFrame(rows).sort_values(["tier", "district", "facility_id"], kind="stable")
@@ -519,6 +587,36 @@ def build_tables(hospitals_out: pd.DataFrame, review: pd.DataFrame, candidates: 
     )
     tables["t06_age_threshold_summary.csv"] = t06
 
+    # t07 全口径收治年龄状态（含推定）：用于说明推定值占比，避免把推定当核实引用
+    age_frame = hospitals_out[["facility_id", "age_min", "age_status", "age_confidence"]].merge(
+        review[["facility_id", "ring", "out21_status_raw"]], on="facility_id", how="left"
+    )
+    age_frame["age_min_num"] = pd.to_numeric(age_frame["age_min"], errors="coerce")
+    age_frame["ring"] = pd.Categorical(age_frame["ring"], categories=ring_order, ordered=True)
+    age_frame["夜间在诊"] = age_frame["out21_status_raw"].isin(["是", "临界"])
+
+    def age_rollup(group: pd.DataFrame) -> pd.Series:
+        return pd.Series(
+            {
+                "机构数": len(group),
+                "已核实": int((group["age_status"] == AGE_STATUS_VERIFIED).sum()),
+                "推定-高": int(((group["age_status"] == AGE_STATUS_INFERRED) & (group["age_confidence"] == "高")).sum()),
+                "推定-中": int(((group["age_status"] == AGE_STATUS_INFERRED) & (group["age_confidence"] == "中")).sum()),
+                "推定-低": int(((group["age_status"] == AGE_STATUS_INFERRED) & (group["age_confidence"] == "低")).sum()),
+                "未知": int((group["age_status"] == AGE_STATUS_UNKNOWN).sum()),
+                "下限=0": int((group["age_min_num"] == 0).sum()),
+                "下限>0": int((group["age_min_num"] > 0).sum()),
+                "21:00在诊": int(group["夜间在诊"].sum()),
+                "21:00在诊且下限=0": int((group["夜间在诊"] & (group["age_min_num"] == 0)).sum()),
+            }
+        )
+
+    t07 = age_frame.groupby("ring", observed=True).apply(age_rollup, include_groups=False).reset_index()
+    t07["ring"] = t07["ring"].astype(str)
+    totals = {column: t07[column].sum() for column in t07.columns if column != "ring"}
+    t07 = pd.concat([t07, pd.DataFrame([{"ring": "合计", **totals}])], ignore_index=True)
+    tables["t07_age_status_summary.csv"] = t07
+
     return tables
 
 
@@ -672,6 +770,60 @@ def validate(
     )
     add("CANDIDATE_EXCLUDES_OPEN21", "error" if conflict else "ok", conflict, "21:00 已开放机构不得列入延时候选")
 
+    # 收治年龄：三态域、区间合理、与时段表交叉一致、推定占比明示
+    bad_status = int((~hospitals_out["age_status"].isin(AGE_STATUS_DOMAIN)).sum())
+    add("HOSPITAL_AGE_STATUS", "error" if bad_status else "ok", bad_status, "age_status 只允许 核实 / 推定 / 未知")
+
+    bad_hospital_age = 0
+    for _, row in hospitals_out.iterrows():
+        if row["age_status"] == AGE_STATUS_UNKNOWN:
+            continue
+        low = pd.to_numeric(row["age_min"], errors="coerce")
+        high = pd.to_numeric(row["age_max"], errors="coerce")
+        if pd.isna(low) or pd.isna(high) or low < 0 or high < low or high > AGE_UPPER_LIMIT:
+            bad_hospital_age += 1
+    add(
+        "HOSPITAL_AGE_RANGE",
+        "error" if bad_hospital_age else "ok",
+        bad_hospital_age,
+        f"收治年龄须有限、0 ≤ 下限 ≤ 上限 ≤ {AGE_UPPER_LIMIT}",
+    )
+
+    if not schedule_out.empty:
+        pairs = (
+            schedule_out[["facility_id", "age_min", "age_max"]]
+            .drop_duplicates("facility_id")
+            .set_index("facility_id")
+        )
+        mismatch = 0
+        verified = hospitals_out[hospitals_out["age_status"] == AGE_STATUS_VERIFIED]
+        for _, row in verified.iterrows():
+            facility_id = row["facility_id"]
+            if facility_id not in pairs.index:
+                continue
+            if (
+                str(pairs.loc[facility_id, "age_min"]).strip() != row["age_min"]
+                or str(pairs.loc[facility_id, "age_max"]).strip() != row["age_max"]
+            ):
+                mismatch += 1
+        add(
+            "AGE_CROSS_TABLE",
+            "error" if mismatch else "ok",
+            mismatch,
+            "已核实机构的年龄在 hospitals.csv 与 hospital_schedule.csv 中不一致",
+        )
+
+    inferred_count = int((hospitals_out["age_status"] == AGE_STATUS_INFERRED).sum())
+    unknown_age = int((hospitals_out["age_status"] == AGE_STATUS_UNKNOWN).sum())
+    confidence = Counter(hospitals_out.loc[hospitals_out["age_status"] == AGE_STATUS_INFERRED, "age_confidence"])
+    add(
+        "AGE_COVERAGE",
+        "warning" if (inferred_count or unknown_age) else "ok",
+        inferred_count + unknown_age,
+        f"收治年龄推定 {inferred_count} 家（高 {confidence.get('高', 0)} / 中 {confidence.get('中', 0)} / "
+        f"低 {confidence.get('低', 0)}），未知 {unknown_age} 家；推定值不得作为核实值引用",
+    )
+
     district_check = review["district_check"].eq("一致").all()
     add("DISTRICT_CONSISTENCY", "ok" if district_check else "warning", int((~review["district_check"].eq("一致")).sum()), "区划校验列须全为一致")
 
@@ -734,7 +886,7 @@ def validate(
             "SCHEDULE_COVERAGE",
             "warning",
             len(skipped),
-            f"{len(skipped)} 家因收治年龄未标注或无可解析时段未写入契约时段表，明细见核验台账",
+            f"{len(skipped)} 家未写入契约时段表（推定年龄不写入时段表，时段表仅含年龄已核实的机构），明细见核验台账",
         )
     else:
         add("SCHEDULE_EMPTY", "warning", 0, "未生成 hospital_schedule.csv")
@@ -759,7 +911,10 @@ def validate(
     }
 
 
-def build_metadata(source: Path, label: str, report: dict) -> dict:
+def build_metadata(
+    source: Path, label: str, report: dict, age_counts: dict | None = None, age_source: str = ""
+) -> dict:
+    age_counts = age_counts or {}
     return {
         "data_label": label,
         "source": "武昌区及其周边_医疗机构数据(清洗后).zip（147 家候选机构，含 WGS84/GCJ-02 双坐标）",
@@ -780,15 +935,29 @@ def build_metadata(source: Path, label: str, report: dict) -> dict:
         "caliber": {
             "out14_out21": "普通儿科门诊；急诊、输液、雾化、住院、保健、接种不计入；21:00 恰为结束时刻记临界并按未开放处理",
             "not_applicable": "4 家仅提供保健/预防接种、无普通儿科门诊，out14/out21 按 0 记（该时点无门诊是已知事实），核验台账仍保留“不适用”原值",
-            "partial_weekday": "仅部分工作日开放的按开放记 1，逐日明细见 supply_review_log.csv",
-            "age_unknown": "87 家源表未标注收治年龄，年龄字段留空，不填假定值",
+            "partial_weekday": "「部分」= 仅部分工作日开放（最少 1 天/周），不满足“工作日开放”口径，out14/out21 记 0；开放日明细见 supply_review_log.csv 的 out14_days / out21_days，统计表另立“部分工作日”列，不并入“开放”",
+            "age_status": "收治年龄分三态：核实（源表已标注）/ 推定（源表未标注，按公开信息或同类机构代推）/ 未知（无推定来源）；age_status 未标“核实”的机构不得按实测年龄引用",
             "eligible_extension": "模拟资格：满足下午门诊 + 21:00 未开放，不代表机构同意延时",
+        },
+        "age_inference": {
+            "verified": int(age_counts.get("核实", 0)),
+            "inferred": int(age_counts.get("推定", 0)),
+            "unknown": int(age_counts.get("未知", 0)),
+            "confidence": {
+                "高": int(age_counts.get("推定-高", 0)),
+                "中": int(age_counts.get("推定-中", 0)),
+                "低": int(age_counts.get("推定-低", 0)),
+            },
+            "method": "S 层：官网或官方公众号原文覆盖（5 家，0-14）；R1/R2：国家《医疗机构诊疗科目名录》儿科 0-14 通则 + 同类已核实机构实测；R3-R6：无已核实同类的类别按层级代推，置信度低",
+            "source": age_source or "未提供推定表，87 家按未知处理",
+            "note": "推定表由 scripts/infer_admitting_age.py 生成，含真实机构信息，按 CONTRIBUTING.md 不入公开仓库",
         },
         "known_limitations": [
             "圈层距离为点到武昌区边界线的最短距离，非路网距离",
             "紧邻圈 44 家中有 16 家位于长江对岸，实际需过桥/隧道，不可与同岸机构等同",
             "周末与节假日时段未采集，hospital_schedule.csv 仅含 weekday",
             "石洞街道为武昌区飞地，与主体不连通，缓冲区分析须单独处理",
+            "87 家收治年龄为推定值（高 5 / 中 36 / 低 46），分龄可达性结论须带 age_status 与置信度呈现，并按不确定区间做敏感性分析",
         ],
         "validation": {
             "report": "validation_report.json",
@@ -808,14 +977,22 @@ def main() -> int:
     parser.add_argument("--source", required=True, help="清洗后数据目录")
     parser.add_argument("--out", required=True, help="输出版本目录")
     parser.add_argument("--label", default="REAL_PENDING_REVIEW", help="metadata.data_label")
+    parser.add_argument(
+        "--age-inference",
+        default="data/analysis/supply/age_inference.csv",
+        help="收治年龄推定表（scripts/infer_admitting_age.py 产物）；传 none 表示不启用推定",
+    )
     args = parser.parse_args()
 
     source = Path(args.source)
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    inference_path = None if str(args.age_inference).lower() == "none" else Path(args.age_inference)
+    inferred = load_age_inference(inference_path)
+
     hospitals, schedule, issues, summary = load_source(source)
-    hospitals_out = build_hospitals(hospitals, schedule)
+    hospitals_out = build_hospitals(hospitals, schedule, inferred)
     schedule_out, skipped = build_schedule(hospitals, schedule)
     candidates = build_candidates(hospitals, schedule)
     hospitals_out = apply_candidates(hospitals_out, candidates)
@@ -842,12 +1019,28 @@ def main() -> int:
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
-    metadata = build_metadata(source, args.label, report)
+    age_counts = hospitals_out["age_status"].value_counts().to_dict()
+    for confidence_label in ("高", "中", "低"):
+        age_counts[f"推定-{confidence_label}"] = int(
+            (
+                (hospitals_out["age_status"] == AGE_STATUS_INFERRED)
+                & (hospitals_out["age_confidence"] == confidence_label)
+            ).sum()
+        )
+    metadata = build_metadata(
+        source,
+        args.label,
+        report,
+        age_counts,
+        str(inference_path) if inference_path else "未提供推定表，87 家按未知处理",
+    )
     (out_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
     counts = Counter(hospitals_out["out21"].replace("", "blank"))
+    age_summary = Counter(hospitals_out["age_status"])
     print(f"输出目录：{out_dir}")
     print(f"机构 {len(hospitals_out)} 家；21:00 状态分布 {dict(counts)}")
+    print(f"收治年龄：核实 {age_summary.get(AGE_STATUS_VERIFIED, 0)} / 推定 {age_summary.get(AGE_STATUS_INFERRED, 0)} / 未知 {age_summary.get(AGE_STATUS_UNKNOWN, 0)}")
     print(f"时段表 {len(schedule_out)} 行（跳过 {len(skipped)} 家）")
     print(f"延时候选 {len(candidates)} 家（A {report['summary']['candidate_tier_a']} / B {report['summary']['candidate_tier_b']}）")
     print(f"校验：错误 {report['summary']['errors']}，告警 {report['summary']['warnings']}，通过={report['passed']}")
