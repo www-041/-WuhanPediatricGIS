@@ -6,8 +6,8 @@ const apiPort = Number(process.env.WPGIS_API_PORT ?? 8001)
 const webPort = Number(process.env.VITE_PORT ?? 5174)
 const analysisPort = Number(process.env.WPGIS_ANALYSIS_PORT ?? 8766)
 
-export default defineConfig({
-  plugins: [vue(), analysisService(analysisPort)],
+export default defineConfig(({ command, mode }) => ({
+  plugins: [vue(), ...(command === 'serve' && mode !== 'test' && process.env.WPGIS_ANALYSIS_MANAGED !== '1' ? [analysisService(analysisPort)] : [])],
   server: {
     host: '127.0.0.1',
     port: webPort,
@@ -22,4 +22,4 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.spec.ts'],
     clearMocks: true,
   },
-})
+}))

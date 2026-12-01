@@ -1,18 +1,13 @@
-$ErrorActionPreference = "Stop"
-$StateFile = Join-Path $PSScriptRoot "outputs\dev\processes.json"
-if (-not (Test-Path -LiteralPath $StateFile)) {
-    Write-Output "没有记录中的 M2 开发服务进程。"
-    return
-}
-$state = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
-foreach ($item in $state.processes) {
-    $process = Get-Process -Id $item.pid -ErrorAction SilentlyContinue
-    if ($process) {
-        $sameProcess = [Math]::Abs(($process.StartTime - [DateTime]::Parse($item.start_time)).TotalSeconds) -lt 2
-        if ($sameProcess) {
-            Stop-Process -Id $item.pid -Force
-            Write-Output "Stopped $($item.name) (PID $($item.pid))."
-        }
-    }
-}
-Remove-Item -LiteralPath $StateFile -Force
+﻿param([ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Instance = 'default')
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts/Dev-Processes.ps1')
+$stateFile = Get-DevStatePath $PSScriptRoot $Instance
+if (!(Test-Path -LiteralPath $stateFile)) { return }
+$runLock = [IO.File]::Open("$stateFile.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+    $state = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+    foreach ($item in $state.processes) { Stop-RecordedDevProcess $item }
+    Remove-Item -LiteralPath $stateFile -Force
+    Write-Output "Stopped managed services for $Instance."
+} finally { $runLock.Dispose() }

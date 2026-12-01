@@ -1,6 +1,7 @@
-param(
+﻿param(
     [int]$Port = 5174,
-    [int]$ApiPort = 8001
+    [int]$ApiPort = 8001,
+    [int]$AnalysisPort = 8766
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,5 +15,6 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw "未找到 No
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) { throw "未找到 npm。" }
 $env:VITE_PORT = [string]$Port
 $env:WPGIS_API_PORT = [string]$ApiPort
+$env:WPGIS_ANALYSIS_PORT = [string]$AnalysisPort
 Set-Location -LiteralPath $FrontendRoot
 & npm run dev

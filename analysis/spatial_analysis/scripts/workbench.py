@@ -5,6 +5,7 @@ This is a presentation/analysis adapter, not the shared project's model API.
 import argparse
 import copy
 import json
+import os
 import secrets
 import threading
 import tempfile
@@ -234,8 +235,10 @@ if __name__ == '__main__':
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--config', type=Path)
     parser.add_argument('--output-root', type=Path, default=PACKAGE / 'runs')
+    parser.add_argument('--reference-root', type=Path, default=os.environ.get('WPGIS_REFERENCE_DIR'))
+    parser.add_argument('--real-root', type=Path, default=os.environ.get('WPGIS_REVIEW_SCENARIO_DIR'))
     args = parser.parse_args()
-    workspace = Workspace(args.output_root)
+    workspace = Workspace(args.output_root, reference_root=args.reference_root, real_root=args.real_root)
     if args.config:
         workspace.load(args.config)
     server = create_server(args.port, workspace)

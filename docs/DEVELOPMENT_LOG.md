@@ -99,3 +99,9 @@ Set-Location ..
 - 公开提交仅包含源码、文档、锁文件、启动脚本和`SYNTHETIC_TEST_ONLY`夹具。真实incoming/processed/handoff数据、M3.0明细报告、日志、缓存、MapGIS文件及内部计划均未上传。
 - 安装前端锁定依赖`npm ci`成功；报告0项依赖漏洞。Python测试70项通过，前端测试11项通过，typecheck和生产构建通过。
 - 首次发布到Public仓库`https://github.com/www-041/-WuhanPediatricGIS`，分支`main`；本次首次提交ID记录见Git。远程main与本地提交一致。
+
+## 2026-12-01 — M4-I 系统集成
+
+- Windows一键脚本登记和检查三个服务，测试环境运行Vitest时跳过综合分析服务自动启动。统一依赖安装及生产代理写入集成指南。
+- 新增空间交付清单审计工具、专题图登记约定、合成跨服务验收脚本及GitHub Actions。真实审计材料由组内共享。
+- 合成联调通过业务结果导入、混版拒绝、专题图ZIP和停服验证。Python 79项、空间分析49项、前端33项、TypeScript检查和生产构建通过。

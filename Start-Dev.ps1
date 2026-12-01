@@ -1,79 +1,98 @@
-param(
-    [int]$ApiPort = 8001,
-    [int]$WebPort = 5174
+﻿param(
+    [ValidateRange(1, 65535)][int]$ApiPort = 8001,
+    [ValidateRange(1, 65535)][int]$WebPort = 5174,
+    [ValidateRange(1, 65535)][int]$AnalysisPort = 8766,
+    [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Instance = 'default',
+    [switch]$SkipAnalysis
 )
 
-$ErrorActionPreference = "Stop"
-$ProjectRoot = $PSScriptRoot
-$PythonExe = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
-$FrontendRoot = Join-Path $ProjectRoot "frontend"
-$ViteEntry = Join-Path $FrontendRoot "node_modules\vite\bin\vite.js"
-$NodeCommand = Get-Command node -ErrorAction SilentlyContinue
-$StateFile = Join-Path $ProjectRoot "outputs\dev\processes.json"
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts/Dev-Processes.ps1')
+$root = $PSScriptRoot
+$stateFile = Get-DevStatePath $root $Instance
+$python = Join-Path $root '.venv/Scripts/python.exe'
+$frontend = Join-Path $root 'frontend'
+$node = (Get-Command node -ErrorAction Stop).Source
+if (!(Test-Path $python) -or !(Test-Path (Join-Path $frontend 'node_modules/vite/bin/vite.js'))) {
+    throw 'Install Python and npm dependencies first. See docs/DEVELOPMENT_GUIDE.md.'
+}
+$ports = @($ApiPort, $WebPort, $AnalysisPort)
+if (@($ports | Select-Object -Unique).Count -ne 3) { throw 'Choose three distinct service ports.' }
+$ports | ForEach-Object { Assert-DevPortFree $_ }
 
-if (-not (Test-Path -LiteralPath $PythonExe)) { throw "项目虚拟环境不存在；请先安装项目 Python 依赖。" }
-if (-not (Test-Path -LiteralPath $ViteEntry)) { throw "前端依赖尚未安装；请运行 npm --cache ..\.npm-cache install（在 frontend 目录中）。" }
-if (-not $NodeCommand) { throw "未找到 Node.js。" }
-if (Test-Path -LiteralPath $StateFile) {
-    $existingState = Get-Content -LiteralPath $StateFile -Raw | ConvertFrom-Json
-    $running = @($existingState.processes | Where-Object { Get-Process -Id $_.pid -ErrorAction SilentlyContinue })
-    if ($running.Count -gt 0) { throw "开发服务似乎已启动；先运行 .\Stop-Dev.ps1，或使用其他端口。" }
-    Remove-Item -LiteralPath $StateFile -Force
+$logDir = Join-Path $root "outputs/dev/$Instance-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $logDir | Out-Null
+$lockFile = "$stateFile.lock"
+$runLock = [IO.File]::Open($lockFile, 'OpenOrCreate', 'ReadWrite', 'None')
+$records = [Collections.Generic.List[object]]::new()
+$prior = @{}
+$stateOwned = $false
+
+function Start-ManagedService($Name, $Executable, $Arguments, $Directory) {
+    $process = Start-Process -FilePath $Executable -ArgumentList $Arguments -WorkingDirectory $Directory -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logDir "$Name.log") -RedirectStandardError (Join-Path $logDir "$Name.error.log")
+    $records.Add(@{ name = $Name; pid = $process.Id; start_time = $process.StartTime.ToUniversalTime().ToString('o') })
+    @{ log_directory = $logDir; processes = $records.ToArray() } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $stateFile -Encoding utf8
 }
 
-$logRoot = Join-Path $ProjectRoot "outputs\dev"
-$runName = Get-Date -Format "yyyyMMdd_HHmmss"
-$runDirectory = Join-Path $logRoot $runName
-New-Item -ItemType Directory -Path $runDirectory -Force | Out-Null
-$backendOut = Join-Path $runDirectory "backend.log"
-$backendErr = Join-Path $runDirectory "backend.error.log"
-$frontendOut = Join-Path $runDirectory "frontend.log"
-$frontendErr = Join-Path $runDirectory "frontend.error.log"
-
-$env:WPGIS_PROJECT_ROOT = $ProjectRoot
-$env:WPGIS_TEST_DATA_DIR = Join-Path $ProjectRoot "data\test"
-$env:WPGIS_REAL_DATA_DIR = Join-Path $ProjectRoot "data\processed\accepted_v1"
-$env:WPGIS_API_PORT = [string]$ApiPort
-$env:VITE_PORT = [string]$WebPort
-
-$backendProcess = $null
-$frontendProcess = $null
-try {
-    $backendProcess = Start-Process -FilePath $PythonExe -ArgumentList @("-m", "uvicorn", "backend.wpgis_api.main:app", "--host", "127.0.0.1", "--port", [string]$ApiPort) -WorkingDirectory $ProjectRoot -WindowStyle Hidden -RedirectStandardOutput $backendOut -RedirectStandardError $backendErr -PassThru
-    $frontendProcess = Start-Process -FilePath $NodeCommand.Source -ArgumentList @($ViteEntry, "--host", "127.0.0.1", "--port", [string]$WebPort, "--strictPort") -WorkingDirectory $FrontendRoot -WindowStyle Hidden -RedirectStandardOutput $frontendOut -RedirectStandardError $frontendErr -PassThru
-    $state = [ordered]@{
-        started_at = (Get-Date).ToString("o")
-        api_port = $ApiPort
-        web_port = $WebPort
-        log_directory = $runDirectory
-        processes = @(
-            @{ name = "backend"; pid = $backendProcess.Id; start_time = $backendProcess.StartTime.ToString("o") },
-            @{ name = "frontend"; pid = $frontendProcess.Id; start_time = $frontendProcess.StartTime.ToString("o") }
-        )
-    }
-    $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $StateFile -Encoding utf8
-
-    $ready = $false
-    for ($attempt = 0; $attempt -lt 30; $attempt++) {
-        if ($backendProcess.HasExited -or $frontendProcess.HasExited) { break }
+function Wait-DevService($Url, [scriptblock]$Check, [string]$Name) {
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
         try {
-            $health = Invoke-RestMethod -Uri "http://127.0.0.1:$ApiPort/api/health" -TimeoutSec 2
-            $web = Invoke-WebRequest -Uri "http://127.0.0.1:$WebPort/" -TimeoutSec 2
-            if ($health.status -eq "ok" -and $web.StatusCode -eq 200) { $ready = $true; break }
-        } catch { Start-Sleep -Milliseconds 500 }
+            if (& $Check (Invoke-RestMethod -Uri $Url -TimeoutSec 2)) { return $true }
+        } catch { }
+        if ($Name -and !(Get-RecordedDevProcess ($records | Where-Object name -eq $Name))) { break }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+    return $false
+}
+
+try {
+    if (Test-Path -LiteralPath $stateFile) {
+        $current = Get-Content -LiteralPath $stateFile -Raw | ConvertFrom-Json
+        foreach ($item in $current.processes) {
+            if (Get-RecordedDevProcess $item) { throw "Instance $Instance is already running. Use Stop-Dev.ps1 first." }
+        }
     }
-    if (-not $ready) {
-        Get-Content -LiteralPath $backendErr,$frontendErr -ErrorAction SilentlyContinue | Write-Output
-        throw "开发服务未能在预期端口启动；检查日志目录 $runDirectory。"
+    $stateOwned = $true
+    foreach ($entry in @{
+        WPGIS_PROJECT_ROOT = $root; WPGIS_API_PORT = "$ApiPort"; VITE_PORT = "$WebPort"
+        WPGIS_ANALYSIS_PORT = "$AnalysisPort"; WPGIS_ANALYSIS_MANAGED = '1'; PYTHONIOENCODING = 'utf-8'
+    }.GetEnumerator()) {
+        $prior[$entry.Key] = [Environment]::GetEnvironmentVariable($entry.Key, 'Process')
+        [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
     }
-    Write-Output "Backend: http://127.0.0.1:$ApiPort (API docs: /docs)"
-    Write-Output "Frontend: http://127.0.0.1:$WebPort"
-    Write-Output "Logs: $runDirectory"
-    Write-Output "Stop services: .\Stop-Dev.ps1"
+    Start-ManagedService 'backend' $python @('-m', 'uvicorn', 'backend.wpgis_api.main:app', '--host', '127.0.0.1', '--port', "$ApiPort") $root
+    if (!(Wait-DevService "http://127.0.0.1:$ApiPort/api/health" { param($r) $r.service -eq 'wpgis-api' } 'backend')) {
+        throw "Business API unavailable. Check $logDir."
+    }
+    $analysisReady = $false
+    if (!$SkipAnalysis) {
+        try {
+            & $python -c 'import matplotlib, shapely, pyproj, shapefile' 2> (Join-Path $logDir 'analysis.dependencies.log')
+            if ($LASTEXITCODE) { throw 'Install analysis/spatial_analysis/requirements.txt in the project venv.' }
+            Start-ManagedService 'analysis' $python @('-B', 'scripts/workbench.py', '--port', "$AnalysisPort") (Join-Path $root 'analysis/spatial_analysis')
+            $analysisReady = Wait-DevService "http://127.0.0.1:$AnalysisPort/api/session" { param($r) $r.token -and $null -ne $r.state } 'analysis'
+        } catch { Write-Warning "Spatial service startup error: $($_.Exception.Message)" }
+        if (!$analysisReady) { Write-Warning "Spatial service unavailable. The business API and WebGIS can still run. Check $logDir." }
+    }
+    Start-ManagedService 'frontend' $node @('node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', "$WebPort", '--strictPort') $frontend
+    $web = "http://127.0.0.1:$WebPort"
+    if (!(Wait-DevService "$web/api/health" { param($r) $r.service -eq 'wpgis-api' } 'frontend')) {
+        throw "WebGIS or its API proxy is unavailable. Check $logDir."
+    }
+    if ($analysisReady -and !(Wait-DevService "$web/spatial-analysis/api/session" { param($r) $r.token -and $null -ne $r.state } 'frontend')) {
+        Write-Warning 'The spatial proxy is unavailable. The business API remains connected.'
+    }
+    Write-Output "WebGIS: $web"
+    Write-Output "API docs: http://127.0.0.1:$ApiPort/docs"
+    if ($analysisReady) { Write-Output "Spatial analysis: http://127.0.0.1:$AnalysisPort" }
+    Write-Output "Logs: $logDir"
+    Write-Output "Stop: .\Stop-Dev.ps1 -Instance $Instance"
 } catch {
-    foreach ($serviceProcess in @($frontendProcess, $backendProcess)) {
-        if ($serviceProcess -and -not $serviceProcess.HasExited) { Stop-Process -Id $serviceProcess.Id -Force -ErrorAction SilentlyContinue }
-    }
-    Remove-Item -LiteralPath $StateFile -Force -ErrorAction SilentlyContinue
+    foreach ($item in $records) { Stop-RecordedDevProcess $item }
+    if ($stateOwned -and (Test-Path -LiteralPath $stateFile)) { Remove-Item -LiteralPath $stateFile -Force }
     throw
+} finally {
+    foreach ($key in $prior.Keys) { [Environment]::SetEnvironmentVariable($key, $prior[$key], 'Process') }
+    $runLock.Dispose()
 }

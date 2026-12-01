@@ -69,7 +69,7 @@ outputs/               本地运行、测试和分析产物（不提交）
 git clone https://github.com/www-041/-WuhanPediatricGIS.git
 Set-Location -LiteralPath .\-WuhanPediatricGIS
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.[dev]'
+.\.venv\Scripts\python.exe -m pip install -e '.[dev,gis-intake]' -r analysis/spatial_analysis/requirements.txt
 Set-Location frontend
 npm ci
 Set-Location ..
@@ -105,3 +105,5 @@ Set-Location ..
 ## 许可与数据
 
 本仓库没有声明真实医疗数据、第三方地图数据或MapGIS素材的再分发许可。上传前请遵守各数据源许可和学校/组内授权；敏感真实数据不属于公开仓库内容。
+
+M4-I 三服务安装、启动、联调验证和部署代理见 [集成运行指南](docs/M4_INTEGRATION.md)。图件及空间文件版本约定见 [空间交付指南](docs/SPATIAL_DELIVERY.md)。

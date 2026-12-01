@@ -21,7 +21,7 @@ export function analysisService(port: number): Plugin {
       const runtimePath = resolve(module, '.local-runtime.json')
       try {
         const runtime = existsSync(runtimePath) ? JSON.parse(readFileSync(runtimePath, 'utf8').replace(/^\uFEFF/, '')) : {}
-        const venv = resolve(module, '../../.venv/Scripts/python.exe')
+        const venv = resolve(module, process.platform === 'win32' ? '../../.venv/Scripts/python.exe' : '../../.venv/bin/python')
         const python = process.env.WPGIS_ANALYSIS_PYTHON || runtime.python || (existsSync(venv) ? venv : 'python')
         child = spawn(python, ['-B', resolve(module, 'scripts/workbench.py'), '--port', String(port)], {
           cwd: module, windowsHide: true, stdio: 'ignore',
@@ -31,7 +31,7 @@ export function analysisService(port: number): Plugin {
         server.httpServer?.once('close', () => { child?.kill(); child = undefined })
         for (let attempt = 0; attempt < 40; attempt++) {
           if (await ready()) return
-          if (child.exitCode != null) break
+          if (!child.pid || child.exitCode != null) break
           await new Promise(resolve => setTimeout(resolve, 200))
         }
         server.config.logger.warn('综合分析服务尚未就绪；原有查询、覆盖与优化功能仍可使用。')

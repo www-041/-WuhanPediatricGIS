@@ -1,4 +1,4 @@
-param(
+﻿param(
     [int]$Port = 8001,
     [string]$HostAddress = "127.0.0.1"
 )
@@ -12,8 +12,6 @@ if (-not (Test-Path -LiteralPath $PythonExe)) {
 & $PythonExe -c "import fastapi, uvicorn, wpgis"
 if ($LASTEXITCODE -ne 0) { throw "后端依赖未安装。请运行 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'" }
 $env:WPGIS_PROJECT_ROOT = $ProjectRoot
-$env:WPGIS_TEST_DATA_DIR = Join-Path $ProjectRoot "data\test"
-$env:WPGIS_REAL_DATA_DIR = Join-Path $ProjectRoot "data\processed\accepted_v1"
 $env:WPGIS_API_PORT = [string]$Port
 Set-Location -LiteralPath $ProjectRoot
 & $PythonExe -m uvicorn backend.wpgis_api.main:app --host $HostAddress --port $Port
