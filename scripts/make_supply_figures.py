@@ -65,11 +65,14 @@ ZONE_5KM = ("#F7F8F6", "#AEB7AC")
 ZONE_2KM = ("#E5E9E2", "#8D9A8B")
 BOUNDARY_COLOR = "#4D4D4D"
 
-BOUNDARY_NOTE = "边界：OSM 主环（ODbL，Geofabrik 2026-10-18），EPSG:4547 反算 WGS84；不含石洞街道飞地，待 B01 确认含飞地版本后替换"
+BOUNDARY_NOTE = (
+    "边界：B01 赵新雨 2026-12-02 边界包（wuchang_boundary_gk38.shp，EPSG:4547，源 OSM hubei-261018 free，ODbL）；"
+    "单要素双部件：主体 96.382 km² + 石洞街道飞地 3.792 km²，合计 100.175 km²，经 prepare_boundary.py 转为 WGS84"
+)
 
 SOURCE_NOTE = (
     "数据来源：武汉市可提供儿科医疗服务的医疗机构名单（310 条）→ 清洗 → 高德地理编码 → 圈层筛选；"
-    "坐标 WGS84（EPSG:4326）  制图：张文煊  2026-12-01"
+    "坐标 WGS84（EPSG:4326）  制图：张文煊  2026-12-02"
 )
 
 M_PER_DEG_LAT = 111132.0
@@ -80,17 +83,33 @@ def load_features(path: Path) -> list[dict]:
     return [feature for feature in payload["features"] if feature.get("geometry")]
 
 
-def load_ring(path: Path) -> list[tuple[float, float]]:
-    """读取边界 GeoJSON 的第一个外环（Polygon / MultiPolygon 均取主环）。"""
+def load_rings(path: Path) -> list[list[tuple[float, float]]]:
+    """读取边界的全部部件外环，按面积从大到小排序（第 0 个是主体）。
+
+    武昌区是单要素多部件：主体 96.382 km² + 石洞街道飞地 3.792 km²。
+    **不能只取最大部件**，否则飞地（及落在其中的 WH107）会从图上消失。
+    """
     payload = json.loads(path.read_text(encoding="utf-8"))
-    geom = payload["features"][0]["geometry"]
-    if geom["type"] == "Polygon":
-        ring = geom["coordinates"][0]
-    elif geom["type"] == "MultiPolygon":
-        ring = max(geom["coordinates"], key=lambda poly: len(poly[0]))[0]
-    else:
-        raise ValueError(f"边界几何类型不支持：{geom['type']}")
-    return [(float(x), float(y)) for x, y in ring]
+    raw: list[list[list[float]]] = []
+    for feature in payload["features"]:
+        geom = feature["geometry"]
+        if geom["type"] == "Polygon":
+            raw.append(geom["coordinates"][0])
+        elif geom["type"] == "MultiPolygon":
+            raw.extend(polygon[0] for polygon in geom["coordinates"])
+        else:
+            raise ValueError(f"边界几何类型不支持：{geom['type']}")
+    rings = [[(float(x), float(y)) for x, y in ring] for ring in raw if len(ring) >= 4]
+
+    def ring_area(ring: list[tuple[float, float]]) -> float:
+        # 以本区中心纬度做等距圆柱近似，仅用于排序，不表达真实面积
+        scale = math.cos(math.radians(sum(p[1] for p in ring) / len(ring)))
+        total = 0.0
+        for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
+            total += (x1 * scale) * y2 - (x2 * scale) * y1
+        return abs(total) / 2
+
+    return sorted(rings, key=ring_area, reverse=True)
 
 
 def dist_to_ring_km(lon: float, lat: float, ring: list[tuple[float, float]]) -> float:
@@ -106,29 +125,52 @@ def dist_to_ring_km(lon: float, lat: float, ring: list[tuple[float, float]]) -> 
     return float(np.min(np.hypot(px - t * dx, py - t * dy))) / 1000.0
 
 
-def split_by_band(features: list[dict], ring) -> tuple[list[dict], list[dict]]:
-    """按 5 km 缓冲带把机构分成范围内 / 范围外两组。"""
-    if not ring:
+def dist_to_boundary_km(lon: float, lat: float, rings) -> float:
+    """到边界线的最短距离，多部件取各部件最小值。"""
+    return min(dist_to_ring_km(lon, lat, ring) for ring in rings)
+
+
+def split_by_band(features: list[dict], rings) -> tuple[list[dict], list[dict]]:
+    """按 5 km 缓冲带把机构分成范围内 / 范围外两组（多部件取并集）。"""
+    if not rings:
         return features, []
     from matplotlib.path import Path as MplPath
 
-    path = MplPath(ring)
+    paths = [MplPath(ring) for ring in rings]
     inside, outside = [], []
     for feature in features:
         lon, lat = feature["geometry"]["coordinates"][:2]
-        if path.contains_point((lon, lat)) or dist_to_ring_km(lon, lat, ring) <= 5.0:
+        if any(path.contains_point((lon, lat)) for path in paths) or dist_to_boundary_km(lon, lat, rings) <= 5.0:
             inside.append(feature)
         else:
             outside.append(feature)
     return inside, outside
 
 
-def extent(features: list[dict], ring: list[tuple[float, float]] | None, pad: float = 0.008):
+def split_enclave(features: list[dict], rings) -> tuple[list[dict], list[dict]]:
+    """按“最近部件”把机构分成主图幅组与飞地组。
+
+    飞地距主体 15.7 km，飞地周边（江夏纸坊一带）的机构到飞地比到主体更近，
+    归入飞地组与飞地一起进插图，否则主图幅会被这几家拉长约 20 km。
+    """
+    if not rings or len(rings) < 2:
+        return features, []
+    main, enclave = [], []
+    for feature in features:
+        lon, lat = feature["geometry"]["coordinates"][:2]
+        distances = [dist_to_ring_km(lon, lat, ring) for ring in rings]
+        (enclave if distances[-1] < distances[0] else main).append(feature)
+    return main, enclave
+
+
+def extent(features: list[dict], rings, pad: float = 0.008):
+    """图幅范围：机构点 + **主体环**（飞地距主体 15.7 km，计入会把主图压得过小，另用插图表达）。"""
     xs = [feature["geometry"]["coordinates"][0] for feature in features]
     ys = [feature["geometry"]["coordinates"][1] for feature in features]
-    if ring:
-        xs += [p[0] for p in ring]
-        ys += [p[1] for p in ring]
+    if rings:
+        main_ring = rings[0]
+        xs += [p[0] for p in main_ring]
+        ys += [p[1] for p in main_ring]
     return min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
 
 
@@ -176,21 +218,19 @@ def add_north(ax: plt.Axes, bounds) -> None:
     )
 
 
-def draw_zone(ax: plt.Axes, fig: plt.Figure, ring: list[tuple[float, float]]) -> None:
+def draw_zone(ax: plt.Axes, fig: plt.Figure, rings) -> None:
     """用等宽描边画出 0–2 km 与 2–5 km 两条外扩带，再用白色面把带的内半侧盖住。
 
     描边宽度按米换算成点（point），由当前坐标轴的实际像素尺寸反算，
-    因此不依赖任何缓冲几何库，也不会产生自交伪影。
+    因此不依赖任何缓冲几何库，也不会产生自交伪影。多部件逐片处理。
     """
-    xs = [p[0] for p in ring]
-    ys = [p[1] for p in ring]
     fig.canvas.draw()
     box = ax.get_window_extent()
     y0, y1 = ax.get_ylim()
     m_per_px = M_PER_DEG_LAT / (box.height / (y1 - y0))
     m_per_pt = m_per_px * fig.dpi / 72.0
 
-    def stroke(km: float, color: str, extra: float, zorder: float) -> None:
+    def stroke(xs, ys, km: float, color: str, extra: float, zorder: float) -> None:
         ax.plot(
             xs,
             ys,
@@ -201,20 +241,22 @@ def draw_zone(ax: plt.Axes, fig: plt.Figure, ring: list[tuple[float, float]]) ->
             zorder=zorder,
         )
 
-    stroke(5.0, ZONE_5KM[1], 1.6, 0.9)
-    stroke(5.0, ZONE_5KM[0], 0.0, 1.0)
-    stroke(2.0, ZONE_2KM[1], 1.6, 1.05)
-    stroke(2.0, ZONE_2KM[0], 0.0, 1.1)
-
-    ax.fill(xs, ys, facecolor="white", edgecolor="none", zorder=1.2)
-    ax.plot(xs, ys, color=BOUNDARY_COLOR, linewidth=1.5, zorder=1.6)
+    for ring in rings:
+        xs = [p[0] for p in ring]
+        ys = [p[1] for p in ring]
+        stroke(xs, ys, 5.0, ZONE_5KM[1], 1.6, 0.9)
+        stroke(xs, ys, 5.0, ZONE_5KM[0], 0.0, 1.0)
+        stroke(xs, ys, 2.0, ZONE_2KM[1], 1.6, 1.05)
+        stroke(xs, ys, 2.0, ZONE_2KM[0], 0.0, 1.1)
+        ax.fill(xs, ys, facecolor="white", edgecolor="none", zorder=1.2)
+        ax.plot(xs, ys, color=BOUNDARY_COLOR, linewidth=1.5, zorder=1.6)
 
 
 def zone_handles() -> list:
     return [
         Patch(facecolor=ZONE_2KM[0], edgecolor=ZONE_2KM[1], label="紧邻带 0–2 km"),
         Patch(facecolor=ZONE_5KM[0], edgecolor=ZONE_5KM[1], label="周边带 2–5 km"),
-        Line2D([0], [0], color=BOUNDARY_COLOR, linewidth=1.5, label="武昌区界（OSM 主环）"),
+        Line2D([0], [0], color=BOUNDARY_COLOR, linewidth=1.5, label="武昌区界（含石洞街道飞地）"),
     ]
 
 
@@ -225,7 +267,7 @@ def annotate_outside(ax: plt.Axes, outside: list[dict]) -> None:
     cx = sum(f["geometry"]["coordinates"][0] for f in outside) / len(outside)
     cy = max(f["geometry"]["coordinates"][1] for f in outside)
     ax.annotate(
-        f"5 km 缓冲带以外：{len(outside)} 家\n（含石洞街道飞地 1 家，距主体约 17 km）",
+        f"5 km 缓冲带以外：{len(outside)} 家",
         xy=(cx, cy + 0.008),
         xytext=(cx, cy + 0.055),
         ha="center",
@@ -238,47 +280,84 @@ def annotate_outside(ax: plt.Axes, outside: list[dict]) -> None:
     )
 
 
-def annotate_enclave(ax: plt.Axes, features: list[dict]) -> None:
+def add_enclave_inset(ax: plt.Axes, rings, features: list[dict], loc: list[float] | None = None) -> None:
+    """右下角插图：石洞街道飞地及其周边（距主体 15.7 km，放进主图会把图幅拉大一倍）。"""
+    if len(rings) < 2:
+        return
+    enclave = rings[-1]
+    xs = [p[0] for p in enclave]
+    ys = [p[1] for p in enclave]
+    points = [f["geometry"]["coordinates"][:2] for f in features]
+    if points:
+        xs += [p[0] for p in points]
+        ys += [p[1] for p in points]
+    pad = 0.012
+    inset = ax.figure.add_axes(loc) if loc else ax.inset_axes([0.660, 0.028, 0.315, 0.235])
+    inset.fill(
+        [p[0] for p in enclave], [p[1] for p in enclave],
+        facecolor="#FFF8E7", edgecolor=BOUNDARY_COLOR, linewidth=1.1, zorder=1,
+    )
+    inside = 0
+    from matplotlib.path import Path as MplPath
+
+    path = MplPath(enclave)
     for feature in features:
-        if "石洞街" in str(feature["properties"].get("NAME", "")):
-            lon, lat = feature["geometry"]["coordinates"][:2]
-            ax.annotate(
-                "石洞街道（武昌区飞地）",
-                xy=(lon, lat),
-                xytext=(lon + 0.050, lat - 0.008),
-                fontsize=7.6,
-                color="#6B4F00",
-                zorder=10,
-                ha="left",
-                arrowprops={"arrowstyle": "-", "color": "#6B4F00", "linewidth": 0.9},
-            )
+        x, y = feature["geometry"]["coordinates"][:2]
+        is_in = path.contains_point((x, y))
+        inside += int(is_in)
+        inset.scatter(
+            x, y, s=52, marker="*" if is_in else "o",
+            facecolor="#B2182B" if is_in else "#7A7A7A",
+            edgecolor="white", linewidth=0.7, zorder=5,
+        )
+    inset.set_xlim(min(xs) - pad, max(xs) + pad)
+    inset.set_ylim(min(ys) - pad, max(ys) + pad)
+    inset.set_aspect(1.0 / math.cos(math.radians((min(ys) + max(ys)) / 2)))
+    inset.set_xticks([])
+    inset.set_yticks([])
+    for spine in inset.spines.values():
+        spine.set_edgecolor("#8C6D3F")
+        spine.set_linewidth(1.0)
+    inset.set_title("石洞街道飞地及其周边（武昌区）", fontsize=7.4, color="#6B4F00", pad=3)
+    inset.text(
+        0.5,
+        -0.045,
+        f"3.79 km²｜距主体 15.7 km\n区内 {inside} 家 · 周边 {len(features) - inside} 家",
+        transform=inset.transAxes,
+        ha="center",
+        va="top",
+        fontsize=6.4,
+        color="#6B4F00",
+    )
 
 
-def finish(fig: plt.Figure, ax: plt.Axes, bounds, ring, note: str, footnote: str) -> None:
+def finish(fig: plt.Figure, ax: plt.Axes, bounds, rings, note: str, footnote: str) -> None:
     set_extent(ax, bounds, (bounds[2] + bounds[3]) / 2)
     ax.set_xlabel("经度（°E）", fontsize=9)
     ax.set_ylabel("纬度（°N）", fontsize=9)
     ax.tick_params(labelsize=8, colors="#333333")
     add_graticule(ax)
-    if ring:
-        draw_zone(ax, fig, ring)
+    if rings:
+        draw_zone(ax, fig, rings)
     add_scale_bar(ax, bounds)
     add_north(ax, bounds)
     fig.text(0.012, 0.030, note, fontsize=7.0, color="#555555", ha="left")
     fig.text(0.012, 0.012, footnote, fontsize=7.0, color="#B2182B", ha="left")
 
 
-def figure_01(features: list[dict], out: Path, ring) -> Path:
-    bounds = extent(features, ring)
-    _inside, outside = split_by_band(features, ring)
+def figure_01(features: list[dict], out: Path, rings) -> Path:
+    main_features, enclave_features = split_enclave(features, rings)
+    main_rings = rings[:1] if rings else rings
+    bounds = extent(main_features, main_rings)
+    _inside, outside = split_by_band(features, rings)
     fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=200)
     set_extent(ax, bounds, (bounds[2] + bounds[3]) / 2)
     add_graticule(ax)
-    if ring:
-        draw_zone(ax, fig, ring)
+    if rings:
+        draw_zone(ax, fig, main_rings)
 
     ring_alpha = {"核心": 1.0, "紧邻": 0.88, "周边": 0.62}
-    for feature in features:
+    for feature in main_features:
         props = feature["properties"]
         category = props.get("MAP01_CLASS", "")
         color, marker, size = CATEGORY_STYLE.get(category, ("#999999", "o", 30))
@@ -320,7 +399,7 @@ def figure_01(features: list[dict], out: Path, ring) -> Path:
         Line2D([0], [0], marker="o", color="none", markerfacecolor="#666666", markeredgecolor="white", markersize=8, alpha=0.62, label="周边（2–5 km）"),
     ]
     legend = ax.legend(
-        handles=handles + ring_handles + (zone_handles() if ring else []),
+        handles=handles + ring_handles + (zone_handles() if rings else []),
         loc="upper left",
         bbox_to_anchor=(1.015, 1.0),
         fontsize=8,
@@ -336,16 +415,16 @@ def figure_01(features: list[dict], out: Path, ring) -> Path:
         "图01  武昌区及其周边儿科医疗机构空间分布（按机构类别，n=147）", fontsize=12.5, fontweight="bold", pad=10
     )
     annotate_outside(ax, outside)
-    annotate_enclave(ax, features)
+    add_enclave_inset(ax, rings, enclave_features, loc=[0.795, 0.095, 0.185, 0.215])
     fig.subplots_adjust(left=0.07, right=0.775, top=0.94, bottom=0.115)
     finish(
         fig,
         ax,
         bounds,
-        ring,
+        main_rings,
         SOURCE_NOTE + "\n" + BOUNDARY_NOTE,
-        f"本边界为主环、不含飞地，故 {len(outside)} 家落在 5 km 缓冲带以外（含石洞街道 1 家）；"
-        "圈层归属以 B01 确认的统一边界为准，详见核验台账。",
+        f"主图幅 {len(main_features)} 家；石洞街道飞地 {len(enclave_features)} 家见右下插图（距主体 15.7 km）。"
+        "圈层按边界包重算：区内为核心，边界线外 2 km 内为紧邻，2–5 km 为周边。",
     )
     path = out / "fig01_hospital_category.png"
     fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="white")
@@ -353,11 +432,13 @@ def figure_01(features: list[dict], out: Path, ring) -> Path:
     return path
 
 
-def figure_02(features: list[dict], out: Path, ring) -> Path:
-    bounds = extent(features, ring)
-    _inside, outside = split_by_band(features, ring)
+def figure_02(features: list[dict], out: Path, rings) -> Path:
+    main_features, enclave_features = split_enclave(features, rings)
+    main_rings = rings[:1] if rings else rings
+    bounds = extent(main_features, main_rings)
+    _inside, outside = split_by_band(features, rings)
     lat_mid = (bounds[2] + bounds[3]) / 2
-    fig, axes = plt.subplots(1, 2, figsize=(13.6, 9.2), dpi=200)
+    fig, axes = plt.subplots(1, 2, figsize=(14.8, 9.2), dpi=200)
     panels = [
         ("MAP02_PANEL14", "（a）工作日 14:00 普通儿科门诊"),
         ("MAP02_PANEL21", "（b）工作日 21:00 普通儿科门诊"),
@@ -365,11 +446,11 @@ def figure_02(features: list[dict], out: Path, ring) -> Path:
     for ax, (field, title) in zip(axes, panels):
         set_extent(ax, bounds, lat_mid)
         add_graticule(ax)
-        if ring:
-            draw_zone(ax, fig, ring)
+        if rings:
+            draw_zone(ax, fig, main_rings)
         # 先画关闭/不适用，再画开放，边界情形（部分/临界）最后画，避免被覆盖
         order = {"否": 0, "不适用": 1, "是": 2, "部分": 3, "临界": 3}
-        for feature in sorted(features, key=lambda item: order.get(item["properties"].get(field, ""), 0)):
+        for feature in sorted(main_features, key=lambda item: order.get(item["properties"].get(field, ""), 0)):
             value = feature["properties"].get(field, "")
             color = STATUS_COLOR.get(value, "#7F7F7F")
             marker = {"是": "o", "部分": "o", "临界": "D", "否": "s"}.get(value, "x")
@@ -424,26 +505,29 @@ def figure_02(features: list[dict], out: Path, ring) -> Path:
     fig.text(
         0.012,
         0.014,
-        f"{BOUNDARY_NOTE}；{len(outside)} 家落在 5 km 带外（南部），两图同范围显示",
+        f"{BOUNDARY_NOTE}；两图同范围显示。石洞街道飞地另见右下插图（距主体 15.7 km，未纳入本图幅）",
         fontsize=7.0,
         color="#555555",
         ha="left",
     )
-    fig.subplots_adjust(left=0.055, right=0.985, top=0.915, bottom=0.185, wspace=0.08)
+    add_enclave_inset(axes[1], rings, enclave_features, loc=[0.860, 0.445, 0.128, 0.215])
+    fig.subplots_adjust(left=0.048, right=0.850, top=0.915, bottom=0.185, wspace=0.08)
     path = out / "fig02_daynight_open.png"
     fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return path
 
 
-def figure_03(features: list[dict], out: Path, ring) -> Path:
-    bounds = extent(features, ring)
-    _inside, outside = split_by_band(features, ring)
+def figure_03(features: list[dict], out: Path, rings) -> Path:
+    main_features, enclave_features = split_enclave(features, rings)
+    main_rings = rings[:1] if rings else rings
+    bounds = extent(main_features, main_rings)
+    _inside, outside = split_by_band(features, rings)
     fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=200)
     set_extent(ax, bounds, (bounds[2] + bounds[3]) / 2)
     add_graticule(ax)
-    if ring:
-        draw_zone(ax, fig, ring)
+    if rings:
+        draw_zone(ax, fig, main_rings)
     order = {
         "不纳入（无普通儿科门诊/仅上午门诊）": 0,
         "现状21:00已开放": 1,
@@ -451,7 +535,7 @@ def figure_03(features: list[dict], out: Path, ring) -> Path:
         "延时候选·A已有夜间人力": 3,
     }
     counts = {}
-    for feature in sorted(features, key=lambda item: order.get(item["properties"].get("MAP03_CLASS", ""), 0)):
+    for feature in sorted(main_features, key=lambda item: order.get(item["properties"].get("MAP03_CLASS", ""), 0)):
         props = feature["properties"]
         key = props.get("MAP03_CLASS", "")
         color, marker, size = CANDIDATE_STYLE.get(key, ("#BFBFBF", "o", 26))
@@ -465,7 +549,7 @@ def figure_03(features: list[dict], out: Path, ring) -> Path:
         if counts.get(key, 0)
     ]
     ax.legend(
-        handles=handles + (zone_handles() if ring else []),
+        handles=handles + (zone_handles() if rings else []),
         loc="upper left",
         bbox_to_anchor=(1.015, 1.0),
         fontsize=8,
@@ -477,15 +561,15 @@ def figure_03(features: list[dict], out: Path, ring) -> Path:
     )
     ax.set_title("图03  延时服务候选机构分布（模拟资格，不代表机构同意延时）", fontsize=12.5, fontweight="bold", pad=10)
     annotate_outside(ax, outside)
-    annotate_enclave(ax, features)
+    add_enclave_inset(ax, rings, enclave_features, loc=[0.795, 0.095, 0.185, 0.215])
     fig.subplots_adjust(left=0.07, right=0.775, top=0.94, bottom=0.115)
     finish(
         fig,
         ax,
         bounds,
-        ring,
+        main_rings,
         SOURCE_NOTE + "\n" + BOUNDARY_NOTE,
-        "候选口径：有普通儿科门诊 + 21:00 未开放 + 有下午门诊基础；A 层＝已有夜间人力或 21:00 临界。模拟资格，不得视为机构承诺。",
+        "候选口径：有普通儿科门诊 + 21:00 未开放 + 有下午门诊基础；A 层＝21:00 门诊关闭但急诊可及。模拟资格，不得视为机构承诺。",
     )
     path = out / "fig03_extension_candidates.png"
     fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="white")
@@ -498,8 +582,8 @@ def main() -> int:
     parser.add_argument("--data", required=True, help="build_supply_dataset.py 的输出目录")
     parser.add_argument(
         "--boundary",
-        default="data/raw/boundary_2026-12-01/wuchang_boundary_wgs84.geojson",
-        help="武昌区边界 GeoJSON（WGS84）；缺省用 data/raw 下已归档版本，传 none 则只画点",
+        default="data/raw/boundary_2026-12-02/wuchang_boundary_wgs84.geojson",
+        help="武昌区边界 GeoJSON（WGS84，多部件，含飞地）；缺省用 B01 2026-12-02 边界包，传 none 则只画点",
     )
     args = parser.parse_args()
 
@@ -508,19 +592,19 @@ def main() -> int:
     fig_dir = data_dir / "figures"
     fig_dir.mkdir(parents=True, exist_ok=True)
 
-    ring = None
+    rings = None
     if args.boundary and args.boundary.lower() != "none":
         boundary_path = Path(args.boundary)
         if boundary_path.is_file():
-            ring = load_ring(boundary_path)
-            print(f"边界：{boundary_path}（{len(ring)} 个顶点）")
+            rings = load_rings(boundary_path)
+            print(f"边界：{boundary_path}（{len(rings)} 个部件，主环 {len(rings[0])} 个顶点）")
         else:
             print(f"！边界文件不存在，退化为只有点要素：{boundary_path}")
 
     paths = [
-        figure_01(load_features(layer_dir / "map01_hospital_category.geojson"), fig_dir, ring),
-        figure_02(load_features(layer_dir / "map02_daynight_open.geojson"), fig_dir, ring),
-        figure_03(load_features(layer_dir / "map03_extension_candidates.geojson"), fig_dir, ring),
+        figure_01(load_features(layer_dir / "map01_hospital_category.geojson"), fig_dir, rings),
+        figure_02(load_features(layer_dir / "map02_daynight_open.geojson"), fig_dir, rings),
+        figure_03(load_features(layer_dir / "map03_extension_candidates.geojson"), fig_dir, rings),
     ]
     for path in paths:
         print(path)

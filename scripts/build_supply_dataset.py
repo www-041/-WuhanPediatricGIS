@@ -41,6 +41,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+from pyproj import Transformer
+from shapely import transform
+from shapely.geometry import Point, Polygon, shape
 
 # ---------------------------------------------------------------- 契约与口径常量
 
@@ -109,6 +112,64 @@ AGE_STATUS_UNKNOWN = "未知"
 AGE_STATUS_DOMAIN = {AGE_STATUS_VERIFIED, AGE_STATUS_INFERRED, AGE_STATUS_UNKNOWN}
 AGE_BLANK_MARKS = {"", "—", "-", "--", "nan", "None"}
 AGE_UPPER_LIMIT = 18  #: 儿科收治上限的经验上界（源表 60 家最大值即 18 岁）
+
+#: 圈层判定改用 B01（赵新雨 2026-12-02）交付的官方边界，不再沿用源表「圈层」字段。
+#: 源表圈层基于高德边界，与本项目统一使用的 OSM 边界在 3 家机构上结论不同（WH137/WH076/WH187），
+#: 两套混用会导致“图按 OSM 画、数字按高德算”。边界包给的是 EPSG:4547，距离换算在米制下进行。
+BOUNDARY_DEFAULT = "data/raw/boundary_2026-12-02/wuchang_boundary_wgs84.geojson"
+RESEARCH_ZONE_DEFAULT = "data/raw/boundary_2026-12-02/research_zone_5km_wgs84.geojson"
+RING_CORE = "核心"
+RING_NEAR = "紧邻"
+RING_FAR = "周边"
+RING_OUTSIDE = "超范围"
+NEAR_LIMIT_M = 2000.0
+FAR_LIMIT_M = 5000.0
+
+
+def load_boundary_rings(path: Path) -> tuple[list[Polygon], Polygon]:
+    """读边界 GeoJSON 的全部部件（4547 米制），返回 (部件列表, 并集)。
+
+    边界是单要素多部件，**不能只取最大部件**：石洞街道飞地 3.79 km² 是独立的第二片，
+    只取最大部件会把 WH107 石洞街社区卫生服务中心甩到图外。
+    """
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    to_metric = Transformer.from_crs(4326, 4547, always_xy=True).transform
+    parts = []
+    for feature in payload["features"]:
+        geometry = shape(feature["geometry"])
+        parts.append(transform(geometry, to_metric, interleaved=False))
+    if not parts:
+        raise ValueError(f"边界文件没有要素：{path}")
+    union = parts[0]
+    for part in parts[1:]:
+        union = union.union(part)
+    return parts, union
+
+
+def classify_rings(hospitals: pd.DataFrame, boundary: Path, research_zone: Path | None) -> dict[str, dict]:
+    """按官方边界给每家机构定圈层：核心（区内）/ 紧邻（≤2 km）/ 周边（2–5 km）。"""
+    parts, union = load_boundary_rings(boundary)
+    zone_union = load_boundary_rings(research_zone)[1] if research_zone and research_zone.is_file() else None
+    to_metric = Transformer.from_crs(4326, 4547, always_xy=True).transform
+    result: dict[str, dict] = {}
+    for _, row in hospitals.iterrows():
+        facility_id = str(row["机构ID"]).strip()
+        point = Point(*to_metric(float(row["经度_WGS84"]), float(row["纬度_WGS84"])))
+        if union.contains(point):
+            ring, distance = RING_CORE, 0.0
+        else:
+            distance = union.distance(point)
+            ring = RING_NEAR if distance <= NEAR_LIMIT_M else (RING_FAR if distance <= FAR_LIMIT_M else RING_OUTSIDE)
+        in_enclave = any(union != part and part.contains(point) for part in parts[1:])
+        result[facility_id] = {
+            "ring": ring,
+            "distance_m": round(distance, 1),
+            "source_ring": str(row["圈层"]).strip(),
+            "source_distance_km": str(row["距边界km"]).strip(),
+            "in_enclave": "是" if in_enclave else "否",
+            "in_zone_5km": "是" if zone_union is None or zone_union.contains(point) else "否",
+        }
+    return result
 
 
 # ---------------------------------------------------------------- 读入清洗结果
@@ -333,7 +394,16 @@ def build_schedule(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> tuple[pd.
     return pd.DataFrame(rows, columns=SCHEDULE_COLUMNS), skipped
 
 
-def build_candidates(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.DataFrame:
+def _ring_distance_km(rings: dict[str, dict] | None, facility_id: str, row) -> str:
+    """到武昌区边界线的距离（km）。有官方边界时用米制重算值，否则回落到源表。"""
+    if rings and facility_id in rings:
+        return f"{rings[facility_id]['distance_m'] / 1000:.3f}"
+    return str(row["距边界km"]).strip()
+
+
+def build_candidates(
+    hospitals: pd.DataFrame, schedule: pd.DataFrame, rings: dict[str, dict] | None = None
+) -> pd.DataFrame:
     """延时服务候选（A05）：模拟资格，不代表机构同意延时。
 
     纳入条件
@@ -378,9 +448,9 @@ def build_candidates(hospitals: pd.DataFrame, schedule: pd.DataFrame) -> pd.Data
                 "facility_id": facility_id,
                 "name": str(row["机构名称"]).strip(),
                 "district": str(row["区划"]).strip(),
-                "ring": str(row["圈层"]).strip(),
+                "ring": (rings or {}).get(facility_id, {}).get("ring") or str(row["圈层"]).strip(),
                 "bank": str(row["岸别"]).strip(),
-                "distance_to_boundary_km": str(row["距边界km"]).strip(),
+                "distance_to_boundary_km": _ring_distance_km(rings, facility_id, row),
                 "category": str(row["机构类别"]).strip(),
                 "weekday_span": span,
                 "out14": OPEN_MAP.get(str(time_row["工作日14:00普通儿科门诊"]).strip(), ""),
@@ -416,6 +486,7 @@ def build_review_log(
     issues: pd.DataFrame,
     candidates: pd.DataFrame,
     hospitals_out: pd.DataFrame,
+    rings: dict[str, dict] | None = None,
 ) -> pd.DataFrame:
     schedule_index = schedule.set_index("机构ID")
     issue_map: dict[str, list[str]] = {}
@@ -439,8 +510,12 @@ def build_review_log(
                 "name": str(row["机构名称"]).strip(),
                 "district": str(row["区划"]).strip(),
                 "district_code": str(row["区划代码"]).strip(),
-                "ring": str(row["圈层"]).strip(),
-                "distance_to_boundary_km": str(row["距边界km"]).strip(),
+                "ring": (rings or {}).get(facility_id, {}).get("ring") or str(row["圈层"]).strip(),
+                "ring_source": "官方边界" if rings else "源表",
+                "ring_source_value": str(row["圈层"]).strip(),
+                "ring_in_enclave": (rings or {}).get(facility_id, {}).get("in_enclave", ""),
+                "in_zone_5km": (rings or {}).get(facility_id, {}).get("in_zone_5km", ""),
+                "distance_to_boundary_km": _ring_distance_km(rings, facility_id, row),
                 "bank": str(row["岸别"]).strip(),
                 "category": str(row["机构类别"]).strip(),
                 "level": str(row["机构层级"]).strip(),
@@ -875,6 +950,37 @@ def validate(
         f"21:00 开放数比源表多 {merged_critical} 家，即临界并入所致，非数据差异",
     )
 
+    # 圈层：官方边界重算结果与源表字段的差异必须显式记录，不能悄悄覆盖
+    if "ring_source_value" in review.columns and (review["ring_source"] == "官方边界").all():
+        changed = review[review["ring"] != review["ring_source_value"]]
+        detail = "；".join(
+            f"{row.facility_id} {row.name}（源表 {row.ring_source_value} → 官方边界 {row.ring}，距边界线 "
+            f"{row.distance_to_boundary_km} km）"
+            for row in changed.itertuples()
+        )
+        add(
+            "RING_CROSSCHECK",
+            "warning" if len(changed) else "ok",
+            len(changed),
+            f"按 B01 官方边界重算圈层，{len(changed)} 家结论与源表不同"
+            + (f"：{detail}" if detail else "")
+            + "；台账 ring 为官方边界值，ring_source_value 保留源表原值",
+        )
+        beyond = int((review["in_zone_5km"] == "否").sum())
+        add(
+            "RING_OUTSIDE_ZONE",
+            "error" if beyond else "ok",
+            beyond,
+            f"落在武昌区外扩 5 km 研究范围外的机构 {beyond} 家（应为 0，否则“周边”圈统计不完整）",
+        )
+        enclave = int((review["ring_in_enclave"] == "是").sum())
+        add(
+            "ENCLAVE_FACILITIES",
+            "ok",
+            enclave,
+            f"落在石洞街道飞地内的机构 {enclave} 家，圈层判为核心（飞地属武昌区）",
+        )
+
     # 21:00 急诊可及的两种口径差异（源表汇总 19 / 逐机构明细 25）
     er21 = int((review["emergency_21"] == "是").sum())
     er21_closed = int(((review["emergency_21"] == "是") & (review["out21_status_raw"] != "是")).sum())
@@ -937,7 +1043,12 @@ def validate(
 
 
 def build_metadata(
-    source: Path, label: str, report: dict, age_counts: dict | None = None, age_source: str = ""
+    source: Path,
+    label: str,
+    report: dict,
+    age_counts: dict | None = None,
+    age_source: str = "",
+    boundary: dict | None = None,
 ) -> dict:
     age_counts = age_counts or {}
     return {
@@ -952,7 +1063,7 @@ def build_metadata(
         "district_verified": True,
         "distance_method": "points_to_boundary_shortest",
         "distance_unit": "km",
-        "study_area_version": "高德行政区边界（GCJ-02，含石洞街道飞地）",
+        "study_area_version": (boundary or {}).get("version") or "高德行政区边界（GCJ-02，含石洞街道飞地）",
         "scope": "仅含供给侧表（hospitals / hospital_schedule）；population_points 与 distance_matrix 由 B、C 组提供后合并为完整数据集",
         "service_type": SERVICE_TYPE,
         "day_type": "weekday",
@@ -977,9 +1088,11 @@ def build_metadata(
             "source": age_source or "未提供推定表，87 家按未知处理",
             "note": "推定表由 scripts/infer_admitting_age.py 生成，含真实机构信息，按 CONTRIBUTING.md 不入公开仓库",
         },
+        "boundary": boundary or {"source": "未提供，圈层沿用源表字段"},
         "known_limitations": [
             "圈层距离为点到武昌区边界线的最短距离，非路网距离",
-            "紧邻圈 44 家中有 16 家位于长江对岸，实际需过桥/隧道，不可与同岸机构等同",
+            "紧邻圈有部分机构位于长江对岸，实际需过桥/隧道，不可与同岸机构等同",
+            "石洞街道飞地距主体 15.76 km，图件以插图单独呈现，主图幅不含飞地",
             "周末与节假日时段未采集，hospital_schedule.csv 仅含 weekday",
             "石洞街道为武昌区飞地，与主体不连通，缓冲区分析须单独处理",
             "87 家收治年龄为推定值（高 5 / 中 36 / 低 46），分龄可达性结论须带 age_status 与置信度呈现，并按不确定区间做敏感性分析",
@@ -1007,6 +1120,16 @@ def main() -> int:
         default="data/analysis/supply/age_inference.csv",
         help="收治年龄推定表（scripts/infer_admitting_age.py 产物）；传 none 表示不启用推定",
     )
+    parser.add_argument(
+        "--boundary",
+        default=BOUNDARY_DEFAULT,
+        help="武昌区边界 GeoJSON（WGS84，多部件）；传 none 回落到源表「圈层」字段",
+    )
+    parser.add_argument(
+        "--research-zone",
+        default=RESEARCH_ZONE_DEFAULT,
+        help="外扩 5 km 研究范围 GeoJSON，用于核对机构是否全部落在统计范围内；传 none 跳过",
+    )
     args = parser.parse_args()
 
     source = Path(args.source)
@@ -1016,12 +1139,39 @@ def main() -> int:
     inference_path = None if str(args.age_inference).lower() == "none" else Path(args.age_inference)
     inferred = load_age_inference(inference_path)
 
+    boundary_path = None if str(args.boundary).lower() == "none" else Path(args.boundary)
+    zone_path = None if str(args.research_zone).lower() == "none" else Path(args.research_zone)
     hospitals, schedule, issues, summary = load_source(source)
+    if boundary_path is None:
+        rings = None
+        boundary_info = None
+        print("圈层：未提供边界，沿用源表「圈层」字段")
+    elif not boundary_path.is_file():
+        rings = None
+        boundary_info = None
+        print(f"！边界文件不存在，圈层回落到源表字段：{boundary_path}")
+    else:
+        rings = classify_rings(hospitals, boundary_path, zone_path)
+        counts = Counter(item["ring"] for item in rings.values())
+        print(f"圈层：按官方边界重算 {dict(counts)}；边界 {boundary_path.name}")
+        boundary_info = {
+            "version": "B01 边界包 2026-12-02（OSM hubei-261018 free，ODbL，EPSG:4547）",
+            "file": str(boundary_path),
+            "research_zone": str(zone_path) if zone_path else "未提供",
+            "geometry": "单要素双部件：主体 96.382 km² + 石洞街道飞地 3.792 km² = 100.175 km²",
+            "enclave_distance_km": 15.76,
+            "ring_rule": "区内=核心；边界线外 0–2 km=紧邻；2–5 km=周边",
+            "ring_counts": dict(counts),
+            "differs_from_source": int(
+                sum(1 for item in rings.values() if item["ring"] != item["source_ring"])
+            ),
+        }
+
     hospitals_out = build_hospitals(hospitals, schedule, inferred)
     schedule_out, skipped = build_schedule(hospitals, schedule)
-    candidates = build_candidates(hospitals, schedule)
+    candidates = build_candidates(hospitals, schedule, rings)
     hospitals_out = apply_candidates(hospitals_out, candidates)
-    review = build_review_log(hospitals, schedule, issues, candidates, hospitals_out)
+    review = build_review_log(hospitals, schedule, issues, candidates, hospitals_out, rings)
 
     hospitals_out.to_csv(out_dir / "hospitals.csv", index=False, encoding="utf-8-sig")
     schedule_out.to_csv(out_dir / "hospital_schedule.csv", index=False, encoding="utf-8-sig")
@@ -1058,6 +1208,7 @@ def main() -> int:
         report,
         age_counts,
         str(inference_path) if inference_path else "未提供推定表，87 家按未知处理",
+        boundary_info,
     )
     (out_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
 
