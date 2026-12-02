@@ -55,9 +55,16 @@ async function run() {
   optimization.value = null
   layer.value = null
   compare.value = null
+  const request = { mode: props.mode, time: '21:00' as const, threshold_m: threshold.value, k: k.value }
   try {
-    optimization.value = await api.solveOptimization({ mode: props.mode, time: '21:00', threshold_m: threshold.value, k: k.value })
-    layer.value = await api.getOptimizationLayer({ mode: props.mode, time: '21:00', threshold_m: threshold.value, k: k.value })
+    optimization.value = await api.solveOptimization(request)
+    layer.value = await api.getOptimizationLayer(request)
+    try {
+      const result = await api.compareScenarios({ mode: request.mode, thresholds_m: [request.threshold_m], k_values: kValues })
+      if (result.dataset_version === optimization.value.dataset_version && result.data_label === optimization.value.data_label) {
+        compare.value = result
+      }
+    } catch { compare.value = null }
   } catch (err) {
     optimization.value = null
     layer.value = null
@@ -65,9 +72,6 @@ async function run() {
   } finally {
     busy.value = false
   }
-  try {
-    compare.value = await api.compareScenarios({ mode: props.mode, thresholds_m: [threshold.value], k_values: kValues })
-  } catch { compare.value = null }
 }
 
 function changeK(value: number) { k.value = value; optimization.value = null; layer.value = null; compare.value = null }
@@ -88,13 +92,13 @@ function changeThreshold(value: number) { threshold.value = value; optimization.
         <div class="param-block">
           <span class="param-label">距离阈值</span>
           <div class="segmented">
-            <button v-for="t in thresholds" :key="t" type="button" :class="{ active: threshold === t }" @click="changeThreshold(t)">{{ t / 1000 }} km</button>
+            <button v-for="t in thresholds" :key="t" type="button" :disabled="busy" :class="{ active: threshold === t }" @click="changeThreshold(t)">{{ t / 1000 }} km</button>
           </div>
         </div>
         <div class="param-block">
           <span class="param-label">新增机构数 K</span>
           <div class="segmented">
-            <button v-for="value in kValues" :key="value" type="button" :class="{ active: k === value }" @click="changeK(value)">K={{ value }}</button>
+            <button v-for="value in kValues" :key="value" type="button" :disabled="busy" :class="{ active: k === value }" @click="changeK(value)">K={{ value }}</button>
           </div>
         </div>
         <button class="btn btn-primary run-btn" type="button" :disabled="!isReady || busy" @click="run">

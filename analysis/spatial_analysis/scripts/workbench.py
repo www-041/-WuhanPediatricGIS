@@ -47,6 +47,12 @@ class Workspace:
         metadata = json.loads((self.real_root / settings['metadata']).read_text(encoding='utf-8-sig'))
         if metadata.get('data_label') != 'REAL_SOURCE_SCENARIO' or not metadata.get('scenario_scope'):
             raise InputError('真实数据试算缺少来源范围说明。')
+        reference = self.reference.status()
+        if reference.get('state') == 'ready' and (
+            not reference.get('dataset_version')
+            or metadata.get('reference_dataset_version') != reference['dataset_version']
+        ):
+            raise InputError('试算成果与当前参考图层版本不一致，请重新准备同版成果。')
         return self.load(config)
 
     def load(self, config):

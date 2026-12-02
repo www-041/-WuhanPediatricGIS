@@ -513,11 +513,11 @@ onMounted(() => void loadPageData())
         />
 
         <!-- ==================== PAGE 03 资源配置优化 ==================== -->
-        <OptimizationView v-else-if="activePage === 'optimization'" :mode="mode" :is-ready="isReady"
+        <OptimizationView v-else-if="activePage === 'optimization'" :key="mode" :mode="mode" :is-ready="isReady"
           :trial-ready="realAnalysisReady && mode === 'real_validated'" @open-trial="openTrial('optimization')" />
 
         <!-- ==================== PAGE 04 研究成果 ==================== -->
-        <ResearchGalleryView v-else />
+        <ResearchGalleryView v-else :reference="mode === 'real_validated' ? reference : null" />
       </main>
 
       <footer class="app-footer"><span>空间距离：源道路网络；计算口径见分析说明</span><span>{{ realAnalysisReady ? '真实数据试算可演示 · 正式结论待核验' : '正式研究结果待同版本模型成果接入' }}</span><span>本地课程项目 · {{ meta.version ? `v${meta.version}` : 'M2' }}</span></footer>

@@ -74,7 +74,7 @@ export function createApiClient(fetcher: typeof fetch = fetch) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day_type: 'weekday', service: 'outpatient_pediatrics', ...params }),
     }),
     compareScenarios: (params: ComparisonRequest) => request<ComparisonResponse>('/api/analysis/compare', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day_type: 'weekday', service: 'outpatient_pediatrics', ...params }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params),
     }),
   }
 }

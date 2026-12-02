@@ -66,11 +66,16 @@ def build(project_root, source_config, reference_dir, out):
     from wpgis.coverage import calculate_coverage
     from wpgis.optimization import solve_mclp
 
-    source = Path(read_json(source_config)['d01_root'])
+    configuration = read_json(source_config)
+    source = Path(configuration["d01_root"])
+    version = configuration.get("dataset_version", VERSION)
+    reference_manifest = read_json(reference_dir / "manifest.json") if "dataset_version" in configuration else {}
+    if reference_manifest and reference_manifest.get("dataset_version") != version:
+        raise ValueError("Reference manifest differs from the shared source version.")
     # Recheck the delivered sources before using their existing normalized tables.
     for entry in read_json(source / 'checks/source_manifest.json'):
         original = Path(entry['source'])
-        if original.suffix.lower() in ('.xlsx', '.shp', '.dbf', '.prj', '.geojson', '.tif'):
+        if reference_manifest or original.suffix.lower() in ('.xlsx', '.shp', '.dbf', '.prj', '.geojson', '.tif'):
             if not original.is_file() or digest(original) != entry['sha256']:
                 raise ValueError(f'来源已变化，需重新整理：{original.name}')
     out.mkdir(parents=True, exist_ok=False)
@@ -139,8 +144,9 @@ def build(project_root, source_config, reference_dir, out):
         'large_access_gap_count': sum(r['gap_m'] > 100 for r in graph.attachments.values()),
         'excluded_facility_ids': [r['facility_id'] for r in excluded],
     }
-    metadata = {'data_label': LABEL, 'source_version': VERSION, 'acceptance_status': 'pending',
+    metadata = {'data_label': LABEL, 'source_version': version, 'acceptance_status': 'pending',
                 'is_synthetic': False, 'district_verified': False, 'analysis_crs': 'EPSG:4547',
+                'reference_dataset_version': reference_manifest.get('dataset_version'),
                 'scenario_scope': scope, 'network_metadata': {'network_method': METHOD, 'distance_unit': 'm',
                 'network_version': digest(road_path)[:16], 'group_approved': False, 'native_mapgis_run': False}}
     write_json(out / 'metadata.json', metadata)
@@ -166,7 +172,7 @@ def build(project_root, source_config, reference_dir, out):
             records = json.loads(result.by_grid.to_json(orient='records', force_ascii=False, double_precision=15))
             scenarios.append({'analysis': 'optimization', 'time': '21:00', 'threshold_m': threshold, 'k': k,
                               'status': 'complete', 'summary': summary, 'by_grid': records})
-    comparison = {'mode': 'real_source_scenario', 'data_label': LABEL, 'dataset_version': VERSION,
+    comparison = {'mode': 'real_source_scenario', 'data_label': LABEL, 'dataset_version': version,
                   'day_type': 'weekday', 'service': 'outpatient_pediatrics', 'scenario_scope': scope, 'scenarios': scenarios}
     write_json(out / 'comparison.json', comparison)
     for role, name, key in [('grid', 'population', 'grid_id'), ('facilities', 'facilities', 'facility_id')]:
@@ -175,13 +181,13 @@ def build(project_root, source_config, reference_dir, out):
         expected = {r[key] for r in (population if role == 'grid' else hospitals)}
         if {f['properties'][key] for f in layer['features']} != expected:
             raise ValueError(f'{role}图层编号与情景数据不一致')
-        layer.update(data_label=LABEL, dataset_version=VERSION)
+        layer.update(data_label=LABEL, dataset_version=version)
         for feature in layer['features']:
-            feature['properties'].update(data_label=LABEL, dataset_version=VERSION)
+            feature['properties'].update(data_label=LABEL, dataset_version=version)
         write_json(out / f'{role}.geojson', layer)
     config = {'comparison': 'comparison.json', 'metadata': 'metadata.json', 'output_kind': 'review', 'threshold_m': 3000, 'k': 1,
-              'grid': {'file': 'grid.geojson', 'crs': 'EPSG:4326', 'dataset_version': VERSION, 'geometry_status': 'source_raster_pixels'},
-              'facilities': {'file': 'facilities.geojson', 'crs': 'EPSG:4326', 'dataset_version': VERSION}, 'gap_regions': {'adjacency': 'rook'}}
+              'grid': {'file': 'grid.geojson', 'crs': 'EPSG:4326', 'dataset_version': version, 'geometry_status': 'source_raster_pixels'},
+              'facilities': {'file': 'facilities.geojson', 'crs': 'EPSG:4326', 'dataset_version': version}, 'gap_regions': {'adjacency': 'rook'}}
     write_json(out / 'config.json', config)
     code = ['src/wpgis/coverage.py', 'src/wpgis/optimization.py', 'backend/wpgis_api/routers/api.py']
     checks = {'scenario_scope': scope, 'source_road_sha256': digest(road_path),

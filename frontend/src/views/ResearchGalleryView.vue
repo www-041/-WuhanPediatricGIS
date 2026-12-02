@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import type { ReferenceStatus } from '../api/reference'
 import StatusBadge from '../components/ui/StatusBadge.vue'
+
+const props = defineProps<{ reference?: ReferenceStatus | null }>()
 
 interface Figure {
   id: string
@@ -16,10 +19,10 @@ interface Figure {
 }
 
 const figures: Figure[] = [
-  { id: '01', title: '医疗机构空间分布图', category: 'A', categoryLabel: '医疗资源分析', desc: '147 家候选儿科医疗机构按类别与圈层分级符号化，叠加研究区边界与 0–2/2–5 km 缓冲带。', source: '源机构名录 · 高德地理编码 · WGS84', method: '分级符号化 · 圈层统计', owner: '张文煊（医疗供给）', span: 4 },
+  { id: '01', title: '医疗机构空间分布图', category: 'A', categoryLabel: '医疗资源分析', desc: '候选儿科医疗机构按类别与圈层分级符号化，叠加研究区边界与 0–2/2–5 km 缓冲带。', source: '源机构名录 · 高德地理编码 · WGS84', method: '分级符号化 · 圈层统计', owner: '张文煊（医疗供给）', span: 4 },
   { id: '02', title: '昼夜门诊开放机构对比图', category: 'A', categoryLabel: '医疗资源分析', desc: '工作日 14:00 与 21:00 普通儿科门诊开放状态双图对照，区分开放 / 部分工作日 / 临界 / 关闭 / 不适用。', source: 'out14 / out21 判定台账', method: '双图对照 · 分时符号化', owner: '张文煊（医疗供给）', featured: true, span: 8 },
-  { id: '03', title: '延时服务候选机构分布图', category: 'A', categoryLabel: '医疗资源分析', desc: '119 家具备延时资格候选按 A/B 分层展示；仅表达技术上可延时，不代表机构同意。', source: 'eligible_extension 判定', method: '候选分层符号化', owner: '张文煊（医疗供给）', span: 4 },
-  { id: '04', title: '研究区区位与范围图', category: 'B', categoryLabel: '儿童人口分析', desc: '武昌区及周边研究区范围、行政边界与区位示意，标注圈层与飞地口径。', source: 'OSM 行政边界（ODbL）', method: '边界制图 · 区位标注', owner: '待登记（儿童人口组）', span: 4 },
+  { id: '03', title: '延时服务候选机构分布图', category: 'A', categoryLabel: '医疗资源分析', desc: '按 A/B 分层展示延时服务候选及其资格说明。', source: 'eligible_extension 判定', method: '候选分层符号化', owner: '张文煊（医疗供给）', span: 4 },
+  { id: '04', title: '研究区区位与范围图', category: 'B', categoryLabel: '儿童人口分析', desc: '武昌区及周边研究区范围、行政边界与区位示意，标注圈层与飞地口径。', source: '以交付版本的边界清单为准', method: '边界制图 · 区位标注', owner: '待登记（儿童人口组）', span: 4 },
   { id: '05', title: '儿童人口分布图', category: 'B', categoryLabel: '儿童人口分析', desc: '0–14 岁儿童人口栅格按像元分级着色，展示需求空间分布。', source: 'WorldPop 分年龄栅格', method: '栅格分级着色', owner: '待登记（儿童人口组）', span: 4 },
   { id: '06', title: '医疗资源与儿童人口供需叠加图', category: 'B', categoryLabel: '儿童人口分析', desc: '医疗机构点位与儿童人口需求叠加，呈现供需空间匹配概貌。', source: '机构点 + 人口栅格', method: '多源叠加分析', owner: '待登记（儿童人口组）', span: 4 },
   { id: '07', title: '机动车道路网络分布图', category: 'C', categoryLabel: '道路网络分析', desc: '武汉研究区及外围机动车道路网络，含桥梁、隧道与通行道路筛选。', source: 'Geofabrik / OSM 道路', method: '道路筛选 · 网络制图', owner: '待登记（道路网络组）', span: 4 },
@@ -38,6 +41,18 @@ const categories = [
 ] as const
 type CategoryKey = (typeof categories)[number]['key']
 
+const reference = computed(() => props.reference?.state === 'ready'
+  && props.reference.data_label === 'REAL_REFERENCE_ONLY' ? props.reference : null)
+
+function description(figure: Figure) {
+  const stats = reference.value?.facility_statistics
+  const facilities = reference.value?.counts.facilities
+  if (figure.id === '01' && typeof facilities === 'number') return `参考图层含 ${facilities} 家机构。${figure.desc}`
+  if (figure.id === '02' && stats) return `来源门诊记录中 14:00 开放 ${stats.out14} 家，21:00 开放 ${stats.out21} 家。${figure.desc}`
+  if (figure.id === '03' && stats) return `来源供给表登记 ${stats.extension_candidates} 家候选。${figure.desc}`
+  return figure.desc
+}
+
 const activeCategory = ref<CategoryKey>('all')
 const preview = ref<Figure | null>(null)
 
@@ -51,7 +66,7 @@ const filtered = computed(() =>
     <section class="gallery-hero">
       <p class="hero-kicker">Research Gallery</p>
       <h1>研究成果</h1>
-      <p class="hero-desc">MapGIS 生成的 11 组正式专题图，按医疗资源、儿童人口、道路网络与综合空间分析四类组织。图件由项目组实际交付，本展厅不生成虚构成果。</p>
+      <p class="hero-desc">专题图目录按医疗资源、儿童人口、道路网络与综合空间分析分类。正式图件将在交付验收后接入。</p>
       <div class="gallery-filter" role="tablist" aria-label="成果分类筛选">
         <button
           v-for="cat in categories" :key="cat.key" type="button" role="tab"
@@ -60,7 +75,8 @@ const filtered = computed(() =>
           @click="activeCategory = cat.key"
         >{{ cat.label }}</button>
       </div>
-      <p class="gallery-count">共 <strong>{{ filtered.length }}</strong> 组专题图 · 图件交付状态：待接入</p>
+      <p class="gallery-count">共 <strong>{{ filtered.length }}</strong> 个图件条目 · 正式图件待接入</p>
+      <p v-if="reference?.dataset_version" class="gallery-count">参考数据版本 {{ reference.dataset_version }}</p>
     </section>
 
     <div class="bento-grid">
@@ -81,7 +97,7 @@ const filtered = computed(() =>
             <StatusBadge variant="pending" label="待接入" />
           </div>
           <h3 class="figure-title">{{ figure.id }} · {{ figure.title }}</h3>
-          <p class="figure-desc">{{ figure.desc }}</p>
+          <p class="figure-desc">{{ description(figure) }}</p>
           <dl class="figure-meta">
             <div><dt>数据来源</dt><dd>{{ figure.source }}</dd></div>
             <div><dt>制图方法</dt><dd>{{ figure.method }}</dd></div>
@@ -110,7 +126,7 @@ const filtered = computed(() =>
           <span class="thumb-placeholder"><i>▦</i><em>图件待接入 · 项目组正式专题图交付后在此预览</em></span>
         </div>
         <footer class="preview-foot">
-          <p>{{ preview.desc }}</p>
+          <p>{{ description(preview) }}</p>
           <p class="preview-meta">来源：{{ preview.source }} · 方法：{{ preview.method }} · 负责人：{{ preview.owner }}</p>
           <div class="figure-actions">
             <button class="btn btn-secondary btn-sm" type="button" disabled>下载 PNG</button>
@@ -159,7 +175,7 @@ const filtered = computed(() =>
 .preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px; border-bottom: 1px solid var(--divider); }
 .preview-head h2 { margin: 8px 0 0; color: var(--heading); font-size: 19px; }
 .preview-close { border: 0; color: var(--text-muted); background: transparent; font-size: 26px; line-height: 1; cursor: pointer; }
-.preview-stage { display: grid; height: 420px; place-items: center; background: var(--surface-soft); }
+.preview-stage { position: relative; display: grid; height: 420px; place-items: center; background: var(--surface-soft); }
 .preview-foot { padding: 18px 24px 22px; }
 .preview-foot p { margin: 0 0 6px; color: var(--text-muted); font-size: 12px; line-height: 1.65; }
 .preview-meta { font-size: 11px !important; color: var(--text-muted) !important; }

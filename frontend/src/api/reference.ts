@@ -4,6 +4,7 @@ import type { Facility, GeoJsonCollection, ScenarioTime } from '../types/api'
 export interface ReferenceStatus {
   state: 'ready' | 'pending'; data_label: string; is_synthetic: false; analysis_ready: false
   dataset_version?: string; message_zh: string; population_total?: number
+  facility_statistics?: { out14: number; out21: number; extension_candidates: number }
   counts: Partial<Record<'facilities' | 'population' | 'roads' | 'study_area', number>>
 }
 async function request<T>(path: string): Promise<T> {

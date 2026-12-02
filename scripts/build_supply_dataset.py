@@ -34,6 +34,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from collections import Counter
@@ -1157,7 +1158,9 @@ def main() -> int:
         boundary_info = {
             "version": "B01 边界包 2026-12-02（OSM hubei-261018 free，ODbL，EPSG:4547）",
             "file": str(boundary_path),
+            "sha256": hashlib.sha256(boundary_path.read_bytes()).hexdigest(),
             "research_zone": str(zone_path) if zone_path else "未提供",
+            "research_zone_sha256": hashlib.sha256(zone_path.read_bytes()).hexdigest() if zone_path and zone_path.is_file() else None,
             "geometry": "单要素双部件：主体 96.382 km² + 石洞街道飞地 3.792 km² = 100.175 km²",
             "enclave_distance_km": 15.76,
             "ring_rule": "区内=核心；边界线外 0–2 km=紧邻；2–5 km=周边",
