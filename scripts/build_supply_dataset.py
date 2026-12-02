@@ -152,6 +152,11 @@ def classify_rings(hospitals: pd.DataFrame, boundary: Path, research_zone: Path 
     parts, union = load_boundary_rings(boundary)
     zone_union = load_boundary_rings(research_zone)[1] if research_zone and research_zone.is_file() else None
     to_metric = Transformer.from_crs(4326, 4547, always_xy=True).transform
+    # 飞地 = 除最大部件（主体）以外的部件。不能按 parts[1:] 判定：B01 边界包里
+    # 飞地恰好排在第一个要素，按顺序取会把主体内的机构全标成“在飞地内”。
+    areas = [part.area for part in parts]
+    main_index = areas.index(max(areas))
+    enclave_parts = [part for index, part in enumerate(parts) if index != main_index]
     result: dict[str, dict] = {}
     for _, row in hospitals.iterrows():
         facility_id = str(row["机构ID"]).strip()
@@ -161,7 +166,7 @@ def classify_rings(hospitals: pd.DataFrame, boundary: Path, research_zone: Path 
         else:
             distance = union.distance(point)
             ring = RING_NEAR if distance <= NEAR_LIMIT_M else (RING_FAR if distance <= FAR_LIMIT_M else RING_OUTSIDE)
-        in_enclave = any(union != part and part.contains(point) for part in parts[1:])
+        in_enclave = any(part.contains(point) for part in enclave_parts)
         result[facility_id] = {
             "ring": ring,
             "distance_m": round(distance, 1),

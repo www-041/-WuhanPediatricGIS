@@ -48,8 +48,8 @@
 | `name` | 文本 | 机构全称 |
 | `district` | 11 个区名 | 源表区划，**注意**：WH137 标「洪山区」、WH295 标「东湖风景区」，但几何落在武昌区内，见台账 `district_check` |
 | `lon` / `lat` | 小数 | WGS84（EPSG:4326），高德坐标已纠偏 |
-| `out14` | `0` / `1` / 空 | 工作日 14:00 有普通儿科门诊。空 = 未知 |
-| `out21` | `0` / `1` / 空 | 工作日 21:00 同上，含原判临界的 12 家 |
+| `out14` | `0` / `1` / 空 | 工作日 14:00 有普通儿科门诊。空 = 未知（本版 147 家已全部判定，无空值） |
+| `out21` | `0` / `1` / 空 | 工作日 21:00 同上，含原判临界的 12 家（本版无空值） |
 | `eligible_extension` | `0` / `1` | 延时**模拟资格**，不代表机构同意延时 |
 | `age_min` / `age_max` | 0–18 整数 / 空 | 收治年龄界限（岁） |
 | `age_status` | `核实` / `推定` / `未知` | 见上文硬约束 3 |
@@ -74,7 +74,7 @@
 | 21:00 | `out21_source`（原值，含「临界」）、`out21_status_raw`（归一后）、`out21_days`、`out21_verdict`、`emergency_21`、`night_fallback` |
 | 结论 | `services`、`age_*`、`hospitals_out14`、`hospitals_out21`、`eligible_extension`、`candidate_tier`、`known_issues` |
 
-`ring` 是按 B01 边界算的**新值**，`ring_source_value` 是源表原值，两家都留着。仅 3 家不同（WH137、WH076、WH187）。
+`ring` 是按 B01 边界算的**新值**，`ring_source_value` 是源表原值，两家都留着。仅 3 家不同（WH137、WH076、WH187）。`ring_in_enclave` 表示落在石洞街道飞地内，只有 WH107 一家为「是」。
 
 ### 图层字段（`03_layers/`，大写短名，MapGIS 口径）
 
@@ -97,9 +97,43 @@
 |---|---|---|
 | 陈淼（模型/后端） | 机构集合、昼夜状态、候选资格 | `hospitals.csv` + `metadata.json`（`source_version` 做版本门控） |
 | 侯逸文（可达性/优化制图） | 机构点 + 点属性 | `03_layers/`，或 `hospitals.csv` 自行建点 |
-| 张润昕（路网 OD） | 机构坐标 | `hospitals.csv` 的 `lon`/`lat`，147 家已核过唯一性 |
-| 赵新雨（人口/范围） | 机构 + 研究范围 | 机构同上；范围用 `boundary_v2026-12-02` 图层的 `research_zone_5km` |
+| 张润昕（路网 OD） | 机构坐标（OD 终点） | `hospitals.csv` 的 `lon`/`lat` |
+| 赵新雨（人口/范围） | 机构 + 圈层（供需叠加） | `hospitals.csv` + `supply_review_log.csv` 的 `ring` |
 | 白佳琪（前端） | 网页图层 | `03_layers/`（分级字段已带好），注意 `TIER`/`OPEN21` 是字符串 |
+
+### 4.1 给张润昕：把 147 家当 OD 终点
+
+```python
+import pandas as pd
+h = pd.read_csv("01_tables/hospitals.csv", encoding="utf-8-sig")
+dest = h[["facility_id", "name", "lon", "lat"]].copy()   # EPSG:4326，147 行
+```
+
+已核过的性质：ID 唯一、坐标无空值、**无两家机构共用同一坐标**（不存在同点位多院区需要去重）。若不想用 CSV，`03_layers/map01_hospital_category.geojson` 的坐标与主表逐家零差异，`MID` 就是 `facility_id`。
+
+当 OD 终点前必须知道的四件事：
+
+1. **58 家在长江西岸**（江岸、江汉、硚口、汉阳各区），从武昌区的人口点出发必然跨江。跨江配对要单独抽查（对应你的 C03），否则桥隧缺失会直接把距离算成 unreachable 或绕行几十公里。
+2. **WH107 石洞街社区卫生服务中心在飞地内**，距武昌主体 15.76 km，只有一条乡道接入。建议先单独跑这一个终点，确认没有被当成孤岛。
+3. **终点集合怎么定要看研究设计**：全部 147 家 = 候选机构全集；`out14 == 1` 的 135 家 = 工作日 14:00 有普通儿科门诊；`out21 == 1` 的 34 家 = 21:00 仍在诊。三套口径的矩阵不要混着用，返回时带上你用的是哪套。
+4. **`distance_to_boundary_km` 不是路网距离**，那是点到边界线的直线距离，只用于划圈层，不要拿来当 OD 结果。
+
+`distance_m` 请保持米制整数，`grid_id × facility_id` 配对完整（94 × 147 = 13,818 对），不可达写 `reachable = false` 而不是留空或填 -1。
+
+### 4.2 给赵新雨：医院点与人口网格叠加
+
+```python
+import pandas as pd
+h = pd.read_csv("01_tables/hospitals.csv", encoding="utf-8-sig")
+log = pd.read_csv("01_tables/supply_review_log.csv", encoding="utf-8-sig")
+pts = h.merge(log[["facility_id", "ring", "bank", "distance_to_boundary_km"]], on="facility_id")
+```
+
+- 叠加用全部 147 家，按 `ring` 分色：核心 31 / 紧邻 43 / 周边 73。只叠核心 31 家会把武昌区外 2 km 内的一批综合医院漏掉，图 06 会显得供给空洞。
+- 边界以你自己的 `boundary_v2026-12-02` 为准，本包圈层就是用那套边界算的；边界若再改版，圈层要重算，别只换底图。
+- 5 km 研究范围外 0 家，`in_zone_5km` 全为「是」，可以直接用这个字段做裁剪校验。
+- 飞地（石洞街道，3.79 km²）只有 WH107 一家，主图幅不含它，叠图时同样出插图，别让一个点把图幅拉长 15 km。
+- 任务书 B04 的口径：这一步只描述空间关系，**不直接判定覆盖不足**；覆盖率结论等 OD 矩阵回来再做。
 
 ---
 
@@ -108,7 +142,7 @@
 1. 圈层距离是**点到边界线最短距离**，不是路网距离。紧邻圈有 15 家在长江对岸，直线 2 km 内但需过桥。
 2. 周末与节假日时段未采集，`hospital_schedule.csv` 只有 `day_type=weekday`。
 3. 21:00 急诊可及 25 家，其中门诊已关闭 17 家；源表《说明与统计》合计行写 19 家，那是「仅急诊兜底」口径，**两个数不要混用**。
-4. 石洞街道飞地距主体 15.76 km，图件另出插图，主图幅不含它。
+4. 石洞街道飞地距主体 15.76 km，图件另出插图，主图幅不含它；飞地内只有 WH107 一家机构。
 5. 87 家年龄为推定值；60 家「核实」只表示源表已标注，不等于电话核实过——47 家社区卫生服务中心的下限几乎全在 3–12 岁、上限统一 18 岁，同质化异常，很可能是名单备注转录。
 
 ---

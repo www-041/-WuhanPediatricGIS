@@ -145,6 +145,7 @@ def main() -> int:
     hospitals = list(csv.DictReader((src / "hospitals.csv").open(encoding="utf-8-sig")))
     candidates = list(csv.DictReader((src / "extension_candidates.csv").open(encoding="utf-8-sig")))
     schedule = list(csv.DictReader((src / "hospital_schedule.csv").open(encoding="utf-8-sig")))
+    review = list(csv.DictReader((src / "supply_review_log.csv").open(encoding="utf-8-sig")))
     report = json.loads((src / "validation_report.json").read_text(encoding="utf-8"))
 
     manifest = {
@@ -155,23 +156,19 @@ def main() -> int:
         "summary": {
             "facilities": len(hospitals),
             "out14_open": sum(1 for r in hospitals if r["out14"] == "1"),
-            "out14_partial_excluded": sum(
-                1
-                for r in csv.DictReader((src / "supply_review_log.csv").open(encoding="utf-8-sig"))
-                if r["out14_status_raw"] == "部分"
-            ),
+            "out14_partial_excluded": sum(1 for r in review if r["out14_status_raw"] == "部分"),
             "out21_open": sum(1 for r in hospitals if r["out21"] == "1"),
-            "out21_original_critical": sum(
-                1
-                for r in csv.DictReader((src / "supply_review_log.csv").open(encoding="utf-8-sig"))
-                if r["out21_source"] == "临界"
-            ),
+            "out21_original_critical": sum(1 for r in review if r["out21_source"] == "临界"),
             "age_status": dict(Counter(r["age_status"] for r in hospitals)),
             "age_confidence": dict(Counter(r["age_confidence"] for r in hospitals if r["age_confidence"])),
             "schedule_rows": len(schedule),
             "candidates": len(candidates),
             "candidate_tier": dict(Counter(r["tier"] for r in candidates)),
-            "rings": dict(Counter(r["ring"] for r in candidates)),
+            # 圈层口径：全量 147 家（hospitals.csv 无 ring 列，取自核验台账）；
+            # 候选 107 家另给一份，两者不是同一分母，别混用。
+            "rings": dict(Counter(r["ring"] for r in review)),
+            "candidate_rings": dict(Counter(r["ring"] for r in candidates)),
+            "enclave_facilities": sum(1 for r in review if r["ring_in_enclave"] == "是"),
             "validation": {"checks": len(report["checks"]), **report["summary"]},
         },
         "files": files,
