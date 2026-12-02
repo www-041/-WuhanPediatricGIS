@@ -2,16 +2,17 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Map from 'ol/Map.js'
 import View from 'ol/View.js'
-import TileLayer from 'ol/layer/Tile.js'
 import VectorLayer from 'ol/layer/Vector.js'
-import OSM from 'ol/source/OSM.js'
 import VectorSource from 'ol/source/Vector.js'
 import GeoJSON from 'ol/format/GeoJSON.js'
+import Feature from 'ol/Feature.js'
+import Point from 'ol/geom/Point.js'
 import { fromLonLat } from 'ol/proj.js'
 import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style.js'
-import type { DataMode, ScenarioTime } from '../types/api'
+import type { DataMode, Facility, ScenarioTime } from '../types/api'
 import { api } from '../api/client'
 import { referenceApi } from '../api/reference'
+import { createReferenceBasemap } from './referenceBasemap'
 
 const props = defineProps<{
   mode: DataMode
@@ -20,20 +21,21 @@ const props = defineProps<{
   threshold: number
   coverageActive: boolean
   selectedFacilityIds: string[]
-  focusFacilityId: string | null
+  focusedFacility?: Facility | null
   active?: boolean
   referenceReady?: boolean
 }>()
-const emit = defineEmits<{ facilitySelected: [facilityId: string] }>()
+const emit = defineEmits<{ facilitySelected: [facilityId: string]; gridSelected: [properties: Record<string, unknown>] }>()
 
 const target = ref<HTMLDivElement | null>(null)
+const layerMenu = ref<HTMLDetailsElement | null>(null)
 const mapMessage = ref('')
 const baseMapFailed = ref(false)
 const loadedLayers = ref(new Set<string>())
-const layersVisible = reactive({ study_area: true, roads: true, population: true, coverage: true, facilities: true, selected: true })
+const layersVisible = reactive({ study_area: true, roads: props.mode === 'synthetic_demo', population: true, coverage: true, facilities: true, selected: true })
 let map: Map | undefined
 let currentLayers: Record<string, VectorLayer<VectorSource>> = {}
-let baseLayer: TileLayer<OSM> | undefined
+let focusLayer: VectorLayer<VectorSource> | undefined
 let currentMode: DataMode | undefined
 let layerGeneration = 0
 let analysisGeneration = 0
@@ -63,7 +65,8 @@ function layerStyle(name: string) {
     }
     const selected = name === 'selected' || attributes.selected === true
     const available = attributes[props.time === '21:00' ? 'out21' : 'out14'] === '1'
-    const label = props.mode === 'synthetic_demo' || resolution < 18 || props.focusFacilityId === attributes.facility_id ? String(attributes.name || '') : ''
+    const label = (props.mode === 'synthetic_demo' || resolution < 9) && props.focusedFacility?.facility_id !== attributes.facility_id
+      ? String(attributes.name || '') : ''
     return new Style({
       image: new CircleStyle({ radius: selected ? 9 : 7, fill: new Fill({ color: selected ? '#e69a29' : available ? '#1d5f9f' : '#8493a5' }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
       text: new Text({ text: label, font: '600 12px Inter, "Microsoft YaHei", sans-serif', offsetY: -17, fill: new Fill({ color: '#16304f' }), stroke: new Stroke({ color: '#fff', width: 3 }) }),
@@ -90,22 +93,25 @@ async function refreshLayers() {
   currentLayers = {}
   loadedLayers.value = new Set()
   map.getLayers().clear()
-  baseLayer = undefined
+  focusLayer = undefined
   mapMessage.value = ''
   baseMapFailed.value = false
   if (currentMode !== props.mode) {
     currentMode = props.mode
+    layersVisible.roads = props.mode === 'synthetic_demo'
     map.getView().setCenter(fromLonLat(props.mode === 'real_validated' ? [114.35, 30.55] : [2.5, 2]))
     map.getView().setZoom(props.mode === 'real_validated' ? 11 : 4)
   }
   // A reference basemap does not certify the hospitals, OD matrix or model results.
   if (props.mode === 'real_validated') {
-    baseLayer = new TileLayer({ source: new OSM(), opacity: 0.68 })
-    baseLayer.getSource()?.on('tileloaderror', () => { if (generation === layerGeneration) baseMapFailed.value = true })
+    const baseLayer = createReferenceBasemap(() => {
+      if (generation === layerGeneration) baseMapFailed.value = true
+    })
     map.addLayer(baseLayer)
   }
   if (!props.dataReady && !referenceOnly.value) {
     mapMessage.value = props.mode === 'real_validated' ? '武汉参考底图 · 医院、人口及分析图层待接入' : '合成演示数据不可用'
+    if (props.focusedFacility) focusFacility()
     return
   }
 
@@ -129,7 +135,8 @@ async function refreshLayers() {
   }
   await refreshAnalysisLayers()
   if (generation !== layerGeneration) return
-  fitToVisibleFeatures()
+  if (props.focusedFacility) focusFacility()
+  else fitToVisibleFeatures()
 }
 
 async function refreshAnalysisLayers() {
@@ -170,7 +177,8 @@ function fitToVisibleFeatures() {
   if (!map || props.active === false) return
   const size = map.getSize()
   if (!size || size[0] <= 0 || size[1] <= 0) return
-  const sources = Object.values(currentLayers).map((layer) => layer.getSource()).filter((source): source is VectorSource => Boolean(source))
+  const layers = currentLayers.study_area ? [currentLayers.study_area] : Object.values(currentLayers).filter(layer => layer.getVisible())
+  const sources = layers.map((layer) => layer.getSource()).filter((source): source is VectorSource => Boolean(source))
   const extent = sources.reduce((merged, source) => {
     const next = source.getExtent()
     if (!next || !Number.isFinite(next[0])) return merged
@@ -185,10 +193,33 @@ function toggleLayer(name: keyof typeof layersVisible) {
   currentLayers[name]?.setVisible(layersVisible[name])
 }
 
-function focusFacility(facilityId: string) {
-  const feature = currentLayers.facilities?.getSource()?.getFeatures().find((item) => item.get('facility_id') === facilityId)
-  const coordinate = feature?.getGeometry()?.getClosestPoint(map?.getView().getCenter() || [0, 0])
-  if (coordinate && map) map.getView().animate({ center: coordinate, zoom: Math.max(map.getView().getZoom() || 8, props.mode === 'real_validated' ? 14 : 11), duration: 350 })
+function focusFacility() {
+  if (!map) return
+  if (focusLayer) map.removeLayer(focusLayer)
+  focusLayer = undefined
+  const facility = props.focusedFacility
+  if (!facility || !Number.isFinite(facility.lon) || !Number.isFinite(facility.lat)
+    || Math.abs(facility.lon) > 180 || Math.abs(facility.lat) > 85.051129) return
+  const coordinate = fromLonLat([facility.lon, facility.lat])
+  const feature = new Feature({ geometry: new Point(coordinate), facility_id: facility.facility_id })
+  focusLayer = new VectorLayer({
+    source: new VectorSource({ features: [feature] }),
+    zIndex: 30,
+    style: [
+      new Style({ image: new CircleStyle({ radius: 19, fill: new Fill({ color: '#d7f66d99' }), stroke: new Stroke({ color: '#4d7247', width: 2 }) }) }),
+      new Style({
+        image: new CircleStyle({ radius: 9, fill: new Fill({ color: '#223a2d' }), stroke: new Stroke({ color: '#fffefa', width: 3 }) }),
+        text: new Text({ text: facility.name, offsetY: -33, font: '700 14px "Microsoft YaHei", sans-serif',
+          padding: [5, 8, 5, 8], fill: new Fill({ color: '#223a2d' }), backgroundFill: new Fill({ color: '#fffefa' }),
+          backgroundStroke: new Stroke({ color: '#4d7247', width: 1 }) }),
+      }),
+    ],
+  })
+  map.addLayer(focusLayer)
+  if (props.active === false) return
+  const view = map.getView()
+  view.cancelAnimations()
+  view.animate({ center: coordinate, zoom: Math.max(view.getZoom() ?? 0, facility.is_synthetic ? 11 : 16), duration: 350 })
 }
 
 onMounted(() => {
@@ -199,9 +230,19 @@ onMounted(() => {
     view: new View({ center: fromLonLat([2.5, 2]), zoom: 4, minZoom: 1, maxZoom: 19 }),
   })
   map.on('singleclick', (event) => {
-    const feature = map?.forEachFeatureAtPixel(event.pixel, (candidate) => candidate)
-    const facilityId = feature?.get('facility_id')
-    if (typeof facilityId === 'string') emit('facilitySelected', facilityId)
+    const feature = map?.forEachFeatureAtPixel(event.pixel, (candidate) => candidate, {
+      hitTolerance: 4,
+      layerFilter: layer => layer === focusLayer || layer === currentLayers.facilities || layer === currentLayers.selected
+        || layer === currentLayers.population || layer === currentLayers.coverage,
+    })
+    if (!feature) return
+    const facilityId = feature.get('facility_id')
+    if (typeof facilityId === 'string') {
+      emit('facilitySelected', facilityId)
+      return
+    }
+    const gridId = feature.get('grid_id')
+    if (typeof gridId === 'string') emit('gridSelected', feature.getProperties() as Record<string, unknown>)
   })
   void refreshLayers()
 })
@@ -211,11 +252,16 @@ watch(() => props.active, async active => {
   if (active !== false) {
     await nextTick()
     map?.updateSize()
-    fitToVisibleFeatures()
+    if (props.focusedFacility) focusFacility()
+    else fitToVisibleFeatures()
   }
 })
 watch(() => [props.time, props.threshold, props.coverageActive, [...props.selectedFacilityIds].join('|')], () => { currentLayers.facilities?.changed(); void refreshAnalysisLayers() })
-watch(() => props.focusFacilityId, (facilityId) => { currentLayers.facilities?.changed(); if (facilityId) focusFacility(facilityId) })
+watch(() => props.focusedFacility, () => {
+  if (layerMenu.value && props.focusedFacility) layerMenu.value.open = false
+  currentLayers.facilities?.changed()
+  focusFacility()
+})
 watch(layersVisible, () => {
   Object.entries(layersVisible).forEach(([name, visible]) => currentLayers[name]?.setVisible(visible))
 })
@@ -230,17 +276,16 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="map-frame">
-    <div ref="target" class="map-viewport" role="application" aria-label="儿科医疗服务空间分析地图"></div>
-    <div class="map-layer-switcher" aria-label="地图图层控制">
-      <span class="map-tools-title">图层</span>
-      <button v-for="(label, name) in layerNames" :key="name" type="button" :disabled="!loadedLayers.has(name)" :class="{ active: loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible] }" @click="toggleLayer(name as keyof typeof layersVisible)">
+    <div ref="target" class="map-viewport" tabindex="0" role="application" aria-label="儿科医疗服务空间分析地图"></div>
+    <details v-show="loadedLayers.size" ref="layerMenu" class="map-layer-switcher" aria-label="地图图层控制">
+      <summary class="map-tools-title">专题图层</summary>
+      <button v-for="(label, name) in layerNames" :key="name" type="button" :disabled="!loadedLayers.has(name)" :aria-pressed="loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible]" :class="{ active: loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible] }" @click="toggleLayer(name as keyof typeof layersVisible)">
         <span class="layer-dot" :class="`layer-dot-${name}`"></span>{{ label }}
       </button>
-    </div>
+    </details>
     <div v-if="mode === 'synthetic_demo'" class="map-synthetic-note">抽象合成坐标 · 无真实底图 · 测试几何不参与距离计算</div>
     <div v-if="referenceOnly && loadedLayers.has('population')" class="map-synthetic-note">真实来源图层 · 人口网格为栅格像元<br />蓝色由浅至深：&lt;500 / 500–999 / 1000–1999 / ≥2000 人<br />服务口径、研究区界及分析结果待核验</div>
     <div v-if="mapMessage" class="map-message">{{ mapMessage }}</div>
     <div v-if="baseMapFailed" class="basemap-warning">部分在线底图加载失败，请检查网络；已载入的专题图层仍保留。</div>
-    <div class="map-scale-note">GeoJSON 按 WGS84 读取并转换为地图显示坐标</div>
   </div>
 </template>

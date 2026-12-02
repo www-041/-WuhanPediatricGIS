@@ -4,6 +4,7 @@ import type { DataMode } from '../types/api'
 import { geometryPath, matchesMode, projection, spatialApi, statusColors, statusNames } from '../api/spatialAnalysis'
 import type { AnalysisView, SpatialResult } from '../api/spatialAnalysis'
 import AnalysisMaps from './AnalysisMaps.vue'
+import ScenarioCharts from './charts/ScenarioCharts.vue'
 
 const props = defineProps<{ mode: DataMode; view: AnalysisView }>()
 const emit = defineEmits<{ requestDemo: []; realLoaded: [] }>()
@@ -80,6 +81,11 @@ function selectScenario(event: Event, field: 'threshold' | 'k' | 'adjacency') {
   // Failed requests leave both the displayed result and controls at the last valid values.
   input.value = String(field === 'threshold' ? result.threshold_m : field === 'k' ? result.k ?? 'none' : result.adjacency)
   void update(() => spatialApi.select(result, threshold, k, adjacency))
+}
+function selectChartK(k: number) {
+  const result = data.value
+  if (!result || result.k === k) return
+  void update(() => spatialApi.select(result, result.threshold_m, k, result.adjacency))
 }
 function pickFile(event: Event, field: string) {
   const file = (event.target as HTMLInputElement).files?.[0]
@@ -159,6 +165,8 @@ async function exportResults() {
           </div>
           <div class="spatial-legend"><span v-for="key in legend" :key="key"><i :style="{ background: statusColors[key] }"></i>{{ name(key) }}</span><span v-if="view === 'gaps'">虚线：相邻缺口区域</span></div>
           <p class="spatial-selection" aria-live="polite">{{ selected ? `${selected.grid_id} · ${fmt(selected.pop_0_14)} 人 · 日间${name(selected.day_status)} · 夜间${name(selected.night_status)}${selected.region_id ? ' · ' + selected.region_id : ''}` : '点击网格查看人口与覆盖状态。' }}</p>
+          <ScenarioCharts :data="data" :view="view" :busy="busy" :selected-id="selectedId"
+            @select-k="selectChartK" @select-grid="selectedId = $event" />
           <div class="spatial-table-heading"><strong>{{ view === 'gaps' ? '缺口区域排名' : '网格结果明细' }}</strong><input v-model="search" aria-label="搜索网格或缺口区域" placeholder="搜索网格 / 区域编号" /></div>
           <div class="spatial-table-wrap"><table>
             <thead><tr v-if="view === 'gaps'"><th>区域</th><th>人口</th><th>缺口占比</th><th>网格数</th></tr><tr v-else><th>网格</th><th>人口</th><th>{{ view === 'daynight' ? '日间' : '基线' }}</th><th>{{ view === 'daynight' ? '夜间' : '优化后' }}</th></tr></thead>
@@ -189,18 +197,18 @@ async function exportResults() {
 </template>
 
 <style scoped>
-.source-scenario-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 11px; margin-bottom: 12px; border-left: 3px solid #337ca7; background: #edf5fb; color: #355d7c; font-size: 10px; line-height: 1.6; }.source-scenario-label small { width: 100%; color: #687b89; }.scenario-scope summary { cursor: pointer; color: #2b648e; font-size: 10px; }.scenario-scope p { line-height: 1.7; }
+.source-scenario-label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 9px 11px; margin-bottom: 12px; border-left: 3px solid #337ca7; background: var(--primary-soft); color: var(--on-accent); font-size: 10px; line-height: 1.6; }.source-scenario-label small { width: 100%; color: var(--text-muted); }.scenario-scope summary { cursor: pointer; color: var(--on-accent); font-size: 10px; }.scenario-scope p { line-height: 1.7; }
 .integrated-analysis { grid-column: 2 / -1; display: grid; grid-template-columns: minmax(360px,1fr) 314px; min-width: 0; }
 .spatial-main { min-height: 600px; }.small-action { height: 28px; padding: 0 10px; }
-.spatial-surface { flex: 1; padding: 13px; border: 1px solid #e1e7ed; border-radius: 0 0 9px 9px; background: #fff; min-width: 0; }
-.spatial-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 12px; font-size: 10px; color: #718096; }
-.spatial-controls label { display: flex; flex-direction: column; gap: 5px; }.spatial-controls select { height: 30px; padding: 0 8px; border: 1px solid #dfe6ee; border-radius: 5px; color: #243850; background: #fff; }.spatial-controls > span { margin-left: auto; padding-bottom: 7px; }
+.spatial-surface { flex: 1; padding: 13px; border: 1px solid var(--divider); border-radius: 0 0 9px 9px; background: #fff; min-width: 0; }
+.spatial-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-bottom: 12px; font-size: 10px; color: var(--text-muted); }
+.spatial-controls label { display: flex; flex-direction: column; gap: 5px; }.spatial-controls select { height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 5px; color: var(--heading); background: #fff; }.spatial-controls > span { margin-left: auto; padding-bottom: 7px; }
 .spatial-maps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }.spatial-maps.single { grid-template-columns: 1fr; }
-figure { margin: 0; min-width: 0; border: 1px solid #dce4eb; border-radius: 6px; background: #f1f5f9; overflow: hidden; }figcaption { padding: 9px 10px; border-bottom: 1px solid #dfe7ef; color: #38516b; font-size: 11px; font-weight: 600; }
+figure { margin: 0; min-width: 0; border: 1px solid #dce4eb; border-radius: 6px; background: var(--surface-soft); overflow: hidden; }figcaption { padding: 9px 10px; border-bottom: 1px solid #dfe7ef; color: var(--heading); font-size: 11px; font-weight: 600; }
 svg { display: block; width: 100%; min-height: 210px; max-height: 360px; }svg text { fill: #355a7c; font-size: 10px; }.spatial-grid { stroke: #fff; stroke-width: 1.5; cursor: pointer; }.spatial-grid.selected, .spatial-grid:focus { stroke: #0d2343; stroke-width: 4; outline: none; }.spatial-region { fill: none; stroke: #753c48; stroke-width: 2; stroke-dasharray: 5 3; pointer-events: none; }
-.spatial-legend { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0 5px; font-size: 9px; color: #718096; }.spatial-legend span { display: flex; align-items: center; gap: 5px; }.spatial-legend i { width: 8px; height: 8px; border-radius: 2px; }.spatial-selection { min-height: 30px; margin: 5px 0; color: #526981; font-size: 10px; line-height: 1.7; }
-.spatial-table-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 10px 0; color: #38516b; font-size: 11px; }.spatial-table-heading input { margin-left: auto; width: 155px; min-width: 0; padding: 7px; border: 1px solid #dfe6ee; border-radius: 5px; font-size: 10px; }.spatial-table-wrap { max-height: 220px; overflow: auto; border: 1px solid #e5eaf0; border-radius: 6px; }table { width: 100%; border-collapse: collapse; font-size: 10px; text-align: left; }th, td { padding: 9px; border-bottom: 1px solid #eef2f6; color: #526981; }th { position: sticky; top: 0; background: #f3f7fb; font-weight: 600; }td button { border: 0; padding: 0; background: none; color: #24629c; text-align: left; }
-.spatial-empty { min-height: 390px; }.spatial-empty p { max-width: 350px; font-size: 11px; }.spatial-empty button { margin-top: 18px; padding: 0 20px; }.spatial-import { padding: 12px; margin-bottom: 12px; border: 1px solid #dce8f3; border-radius: 7px; background: #f7fafc; font-size: 11px; color: #526981; }.spatial-import label { display: grid; grid-template-columns: 160px minmax(0,1fr); gap: 8px; margin: 9px 0; }.spatial-import input { width: 100%; font-size: 10px; }.spatial-import button { padding: 0 15px; }
+.spatial-legend { display: flex; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0 5px; font-size: 9px; color: var(--text-muted); }.spatial-legend span { display: flex; align-items: center; gap: 5px; }.spatial-legend i { width: 8px; height: 8px; border-radius: 2px; }.spatial-selection { min-height: 30px; margin: 5px 0; color: var(--text); font-size: 10px; line-height: 1.7; }
+.spatial-table-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin: 10px 0; color: var(--heading); font-size: 11px; }.spatial-table-heading input { margin-left: auto; width: 155px; min-width: 0; padding: 7px; border: 1px solid var(--line); border-radius: 5px; font-size: 10px; }.spatial-table-wrap { max-height: 220px; overflow: auto; border: 1px solid #e5eaf0; border-radius: 6px; }table { width: 100%; border-collapse: collapse; font-size: 10px; text-align: left; }th, td { padding: 9px; border-bottom: 1px solid var(--divider); color: var(--text); }th { position: sticky; top: 0; background: var(--surface-soft); font-weight: 600; }td button { border: 0; padding: 0; background: none; color: #24629c; text-align: left; }
+.spatial-empty { min-height: 390px; }.spatial-empty p { max-width: 350px; font-size: 11px; }.spatial-empty button { margin-top: 18px; padding: 0 20px; }.spatial-import { padding: 12px; margin-bottom: 12px; border: 1px solid #dce8f3; border-radius: 7px; background: #f7fafc; font-size: 11px; color: var(--text); }.spatial-import label { display: grid; grid-template-columns: 160px minmax(0,1fr); gap: 8px; margin: 9px 0; }.spatial-import input { width: 100%; font-size: 10px; }.spatial-import button { padding: 0 15px; }
 .spatial-summary { display: block; }.export-analysis, .download-analysis { width: 100%; margin-top: 12px; text-decoration: none; }.message-box { margin: 0 0 10px; }
 @media(min-width:1600px) { .integrated-analysis { grid-template-columns: minmax(500px,1fr) 350px; } }
 @media(max-width:1200px) { .integrated-analysis { grid-template-columns: minmax(330px,1fr) 280px; } }

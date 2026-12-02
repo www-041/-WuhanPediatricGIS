@@ -14,12 +14,14 @@ export interface GapRegion {
   region_id: string; rank: number; uncovered_population: number; share_of_gap_pct: number | null
   grid_count: number; grid_ids: string; area_km2: number
 }
+export interface OptimizationTrendPoint { k: number; population: number; rate: number }
 export interface SpatialResult {
   loaded: true; revision: string; label: string; version: string; mode: 'synthetic' | 'review' | 'formal'
   threshold_m: number; k: number | null; adjacency: 'rook' | 'queen'
   options: { threshold_m: number; k_values: number[] }[]
   coverage: Record<'14:00' | '21:00', Pick<CoverageSummary, 'total_population' | 'covered_population' | 'uncovered_population' | 'unknown_population'>>
   optimization: Pick<OptimizationResponse['summary'], 'baseline_population' | 'optimized_population' | 'newly_covered_population'> | null
+  optimization_trend?: OptimizationTrendPoint[]
   grids: AnalysisGrid[]; selected_facilities: { id: string; name?: string; coordinates: Point }[]
   map_crs?: string
   scenario_scope?: {

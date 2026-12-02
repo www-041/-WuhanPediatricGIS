@@ -43,11 +43,13 @@ def optional_context(obj,label,version,where):
     if 'data_label' in obj:require(obj['data_label']==label,f'{where}: 数据标签不一致')
     if 'dataset_version' in obj:require(obj['dataset_version']==version,f'{where}: 数据版本不一致')
 
-def validate(config_path):
+def validate(config_path, *, k_override=None):
     """Validate everything before creating any result files."""
     from shapely.geometry import shape
     from pyproj import CRS
     config_path=Path(config_path).resolve();config=readjson(config_path);root=config_path.parent
+    if k_override is not None:
+        config['k'] = k_override
     def resolve(value):
         require(isinstance(value,str) and value.strip(), '配置缺少文件路径')
         return (root/value).resolve()

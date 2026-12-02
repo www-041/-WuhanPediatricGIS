@@ -5,9 +5,8 @@ import View from 'ol/View'
 import Feature from 'ol/Feature'
 import Point from 'ol/geom/Point'
 import GeoJSON from 'ol/format/GeoJSON'
-import TileLayer from 'ol/layer/Tile'
 import VectorLayer from 'ol/layer/Vector'
-import OSM from 'ol/source/OSM'
+import { createReferenceBasemap } from './referenceBasemap'
 import VectorSource from 'ol/source/Vector'
 import { Fill, Stroke, Style, Circle as CircleStyle, Text } from 'ol/style'
 import { boundingExtent } from 'ol/extent'
@@ -69,7 +68,7 @@ async function rebuild() {
       const facilities = props.data.selected_facilities.map(f => new Feature({ geometry: new Point(f.coordinates), facility_id: f.id }))
       overlays.push(new VectorLayer({ source: new VectorSource({ features: facilities }), style: feature => new Style({ image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#173d66' }), stroke: new Stroke({ color: '#fff', width: 2 }) }), text: new Text({ text: String(feature.get('facility_id')), offsetY: -15, font: '600 11px sans-serif', fill: new Fill({ color: '#153552' }), stroke: new Stroke({ color: '#fff', width: 3 }) }) }) }))
     }
-    const map = new Map({ target, view: sharedView, layers: [new TileLayer({ source: new OSM(), opacity: .7 }), ...overlays] })
+    const map = new Map({ target, view: sharedView, layers: [createReferenceBasemap(() => {}), ...overlays] })
     map.on('singleclick', event => {
       map.forEachFeatureAtPixel(event.pixel, feature => { const id = feature.get('grid_id'); if (id) { emit('select', String(id)); return true } return undefined }, { layerFilter: layer => layer === gridLayer })
     })
@@ -98,8 +97,8 @@ onBeforeUnmount(() => { mounted = false; ++buildGeneration; dispose() })
 <style scoped>
 .real-analysis-maps { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .real-analysis-maps.single { grid-template-columns: 1fr; }
-figure { margin: 0; min-width: 0; overflow: hidden; border: 1px solid #dce4eb; border-radius: 6px; background: #f1f5f9; }
-figcaption { padding: 9px 10px; border-bottom: 1px solid #dfe7ef; color: #38516b; font-size: 11px; font-weight: 600; }
+figure { margin: 0; min-width: 0; overflow: hidden; border: 1px solid var(--divider); border-radius: 6px; background: var(--surface-soft); }
+figcaption { padding: 9px 10px; border-bottom: 1px solid var(--divider); color: var(--heading); font-size: 11px; font-weight: 600; }
 .real-analysis-map { width: 100%; height: 340px; }
 .analysis-map-caption { color: #718096; font-size: 10px; line-height: 1.6; margin: 7px 0; }
 @media (max-width: 700px) { .real-analysis-maps { grid-template-columns: 1fr; } }

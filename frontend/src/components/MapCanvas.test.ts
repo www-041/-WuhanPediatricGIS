@@ -1,7 +1,7 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { toLonLat } from 'ol/proj.js'
-import OSM from 'ol/source/OSM.js'
+import VectorTileSource from 'ol/source/VectorTile.js'
 import MapCanvas from './MapCanvas.vue'
 import { api } from '../api/client'
 import { referenceApi } from '../api/reference'
@@ -22,8 +22,13 @@ vi.mock('ol/Map.js', () => ({ default: class {
 } }))
 vi.mock('../api/client', () => ({ api: { getLayer: vi.fn() } }))
 vi.mock('../api/reference', () => ({ referenceApi: { layer: vi.fn() } }))
+vi.mock('./referenceBasemap', async () => {
+  const { default: VectorTileLayer } = await import('ol/layer/VectorTile.js')
+  const { default: Source } = await import('ol/source/VectorTile.js')
+  return { createReferenceBasemap: () => new VectorTileLayer({ source: new Source({}) }) }
+})
 const empty = { type: 'FeatureCollection' as const, data_label: 'SYNTHETIC_TEST_ONLY', is_synthetic: true, features: [] }
-const props = { mode: 'real_validated' as const, dataReady: false, time: '14:00' as const, threshold: 3000, coverageActive: false, selectedFacilityIds: [], focusFacilityId: null, active: true }
+const props = { mode: 'real_validated' as const, dataReady: false, time: '14:00' as const, threshold: 3000, coverageActive: false, selectedFacilityIds: [], active: true }
 beforeEach(() => { maps.length = 0; vi.clearAllMocks(); vi.mocked(api.getLayer).mockResolvedValue(empty); vi.mocked(referenceApi.layer).mockResolvedValue({ ...empty, data_label: 'REAL_REFERENCE_ONLY', is_synthetic: false }) })
 
 describe('reference map and analysis readiness', () => {
@@ -41,7 +46,7 @@ describe('reference map and analysis readiness', () => {
     const wrapper = mount(MapCanvas, { props: { ...props, coverageActive: true } })
     await flushPromises()
     expect(maps[0].layers).toHaveLength(1)
-    expect(maps[0].layers[0].getSource()).toBeInstanceOf(OSM)
+    expect(maps[0].layers[0].getSource()).toBeInstanceOf(VectorTileSource)
     const [lon, lat] = toLonLat(maps[0].view.getCenter())
     expect(lon).toBeCloseTo(114.35); expect(lat).toBeCloseTo(30.55)
     expect(api.getLayer).not.toHaveBeenCalled()
@@ -52,7 +57,7 @@ describe('reference map and analysis readiness', () => {
   it('keeps synthetic coordinates off the real basemap', async () => {
     const wrapper = mount(MapCanvas, { props: { ...props, mode: 'synthetic_demo', dataReady: true } })
     await flushPromises()
-    expect(maps[0].layers.every((layer: any) => !(layer.getSource() instanceof OSM))).toBe(true)
+    expect(maps[0].layers.every((layer: any) => !(layer.getSource() instanceof VectorTileSource))).toBe(true)
     expect(wrapper.text()).toContain('抽象合成坐标')
     wrapper.unmount()
   })
@@ -63,7 +68,7 @@ describe('reference map and analysis readiness', () => {
     await wrapper.setProps({ mode: 'real_validated', dataReady: false })
     pending.forEach(resolve => resolve(empty)); await flushPromises()
     expect(maps[0].layers).toHaveLength(1)
-    expect(maps[0].layers[0].getSource()).toBeInstanceOf(OSM)
+    expect(maps[0].layers[0].getSource()).toBeInstanceOf(VectorTileSource)
     expect(wrapper.text()).not.toContain('抽象合成坐标')
     wrapper.unmount()
   })

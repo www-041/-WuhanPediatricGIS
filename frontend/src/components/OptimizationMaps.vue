@@ -1,0 +1,141 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import Map from 'ol/Map'
+import View from 'ol/View'
+import Feature from 'ol/Feature'
+import Point from 'ol/geom/Point'
+import GeoJSON from 'ol/format/GeoJSON'
+import VectorLayer from 'ol/layer/Vector'
+import { createReferenceBasemap } from './referenceBasemap'
+import VectorSource from 'ol/source/Vector'
+import { Fill, Stroke, Style, Circle as CircleStyle } from 'ol/style'
+import { boundingExtent } from 'ol/extent'
+import type { Facility, GeoJsonFeature, ScenarioTime } from '../types/api'
+
+const props = defineProps<{
+  features: GeoJsonFeature[]
+  selectedFacilities: Facility[]
+  mode: 'real_validated' | 'synthetic_demo'
+  time: ScenarioTime
+}>()
+
+const targets = ref<Record<string, HTMLDivElement | null>>({})
+let maps: Map[] = []
+let gridLayers: VectorLayer<VectorSource>[] = []
+let observer: ResizeObserver | undefined
+let sharedView: View | undefined
+let fitted = false
+const format = new GeoJSON()
+
+const green = '#1b9b84'
+const orange = '#e69a29'
+const red = '#c36c75'
+const grey = '#adbac8'
+
+const panels = [{ key: 'baseline', title: '优化前 · Baseline' }, { key: 'optimized', title: '优化后 · Optimized' }] as const
+
+function gridStyle(panel: 'baseline' | 'optimized') {
+  return (feature: import('ol/Feature.js').FeatureLike) => {
+    const base = feature.get('baseline_covered')
+    const opt = feature.get('optimized_covered')
+    const gained = feature.get('gained_coverage')
+    let color = grey
+    if (panel === 'baseline') color = base === true ? green : base === false ? red : grey
+    else if (opt === true) color = gained === true ? orange : green
+    else if (opt === false) color = red
+    return new Style({
+      fill: new Fill({ color: color + 'b8' }),
+      stroke: new Stroke({ color: '#ffffffcc', width: 1 }),
+    })
+  }
+}
+
+function dispose() {
+  observer?.disconnect()
+  observer = undefined
+  for (const map of maps) { map.setTarget(undefined); map.dispose() }
+  maps = []; gridLayers = []; sharedView = undefined; fitted = false
+}
+
+function resizeAndFit() {
+  for (const map of maps) map.updateSize()
+  if (fitted || !maps.length || !sharedView) return
+  const sizes = maps.map(map => map.getSize())
+  if (sizes.some(size => !size || !size[0] || !size[1])) return
+  const geoms = props.features.map(f => f.geometry)
+  const coords: number[][] = []
+  for (const geom of geoms) {
+    if (geom.type === 'Point') coords.push(geom.coordinates as number[])
+    else if (geom.type === 'Polygon') coords.push(...(geom.coordinates as number[][][]).flat())
+    else if (geom.type === 'MultiPolygon') coords.push(...(geom.coordinates as number[][][][]).flat(2))
+  }
+  for (const f of props.selectedFacilities) if (f.lon != null && f.lat != null) coords.push([f.lon, f.lat])
+  if (!coords.length) return
+  sharedView.fit(boundingExtent(coords.map(c => [c[0], c[1]])), { size: [Math.min(...sizes.map(s => s![0]!)), Math.min(...sizes.map(s => s![1]!))], padding: [28, 28, 28, 28], maxZoom: 14 })
+  fitted = true
+}
+
+async function rebuild() {
+  dispose()
+  await nextTick()
+  sharedView = new View({ projection: 'EPSG:3857', center: [12730000, 3570000], zoom: 11 })
+  const dataProjection = 'EPSG:4326'
+  for (const panel of panels) {
+    const target = targets.value[panel.key]
+    if (!target) continue
+    const features = format.readFeatures({ type: 'FeatureCollection', features: props.features }, { dataProjection, featureProjection: 'EPSG:3857' })
+    const gridLayer = new VectorLayer({ source: new VectorSource({ features }), style: gridStyle(panel.key) })
+    const overlays: VectorLayer<VectorSource>[] = [gridLayer]
+    if (panel.key === 'optimized' && props.selectedFacilities.length) {
+      const selected = props.selectedFacilities
+        .filter(f => f.lon != null && f.lat != null)
+        .map(f => new Feature({ geometry: new Point([f.lon, f.lat]), facility_id: f.facility_id, name: f.name }))
+      overlays.push(new VectorLayer({
+        source: new VectorSource({ features: selected }),
+        style: new Style({ image: new CircleStyle({ radius: 7, fill: new Fill({ color: orange }), stroke: new Stroke({ color: '#fff', width: 2 }) }) }),
+      }))
+    }
+    const basemap = props.mode === 'real_validated' ? [createReferenceBasemap(() => {})] : []
+    const map = new Map({ target, view: sharedView, layers: [...basemap, ...overlays] })
+    maps.push(map); gridLayers.push(gridLayer)
+  }
+  observer = new ResizeObserver(resizeAndFit)
+  for (const target of Object.values(targets.value)) if (target) observer.observe(target)
+  resizeAndFit()
+}
+
+const featureKey = computed(() => props.features.length)
+const facilityKey = computed(() => props.selectedFacilities.map(f => f.facility_id).join('|'))
+
+onMounted(() => { void rebuild() })
+watch([featureKey, facilityKey], () => { void rebuild() })
+onBeforeUnmount(dispose)
+</script>
+
+<template>
+  <div class="optimization-maps">
+    <figure v-for="panel in panels" :key="panel.key">
+      <figcaption>{{ panel.title }}</figcaption>
+      <div :ref="el => { targets[panel.key] = el as HTMLDivElement | null }" class="optimization-map" role="application" :aria-label="panel.title" />
+    </figure>
+  </div>
+  <div class="optimization-legend">
+    <span><i style="background:#1b9b84" />原有覆盖</span>
+    <span><i style="background:#e69a29" />新增覆盖</span>
+    <span><i style="background:#c36c75" />仍未覆盖</span>
+    <span><i style="background:#adbac8" />未知</span>
+    <span class="legend-facility"><i style="background:#e69a29; border-radius:50%" />模拟推荐机构</span>
+  </div>
+</template>
+
+<style scoped>
+.optimization-maps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+figure { margin: 0; min-width: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: var(--surface-soft); }
+figcaption { padding: 10px 12px; border-bottom: 1px solid var(--divider); color: var(--heading); font-size: 12px; font-weight: 600; background: var(--card); }
+.optimization-map { width: 100%; height: 340px; }
+.optimization-legend { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 12px; color: var(--text-muted); font-size: 11px; }
+.optimization-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.optimization-legend i { width: 11px; height: 11px; border-radius: 3px; }
+.legend-facility i { width: 9px; height: 9px; }
+@media (max-width: 760px) { .optimization-maps { grid-template-columns: 1fr; } }
+</style>

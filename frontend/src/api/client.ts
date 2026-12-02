@@ -1,10 +1,13 @@
 import type {
   ApiErrorPayload,
+  ComparisonRequest,
+  ComparisonResponse,
   CoverageResponse,
   DataMode,
   DataStatus,
   Facility,
   GeoJsonCollection,
+  OptimizationLayer,
   OptimizationResponse,
   ScenarioTime,
 } from '../types/api'
@@ -65,6 +68,12 @@ export function createApiClient(fetcher: typeof fetch = fetch) {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day_type: 'weekday', service: 'outpatient_pediatrics', ...params }),
     }),
     solveOptimization: (params: AnalysisParameters & { k: number }) => request<OptimizationResponse>('/api/optimization/solve', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day_type: 'weekday', service: 'outpatient_pediatrics', ...params }),
+    }),
+    getOptimizationLayer: (params: AnalysisParameters & { k: number }) => request<OptimizationLayer>('/api/layers/optimization', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day_type: 'weekday', service: 'outpatient_pediatrics', ...params }),
+    }),
+    compareScenarios: (params: ComparisonRequest) => request<ComparisonResponse>('/api/analysis/compare', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ day_type: 'weekday', service: 'outpatient_pediatrics', ...params }),
     }),
   }

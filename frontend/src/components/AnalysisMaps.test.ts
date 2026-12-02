@@ -5,6 +5,7 @@ import type { SpatialResult } from '../api/spatialAnalysis'
 import fixture from './fixtures/spatial-result.json'
 
 const maps = vi.hoisted(() => [] as any[])
+vi.mock('./referenceBasemap', () => ({ createReferenceBasemap: () => ({}) }))
 vi.mock('ol/Map', () => ({ default: class {
   view: any
   layers: any[]

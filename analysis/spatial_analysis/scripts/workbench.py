@@ -117,8 +117,21 @@ class Workspace:
                 continue
             ks = sorted({s['k'] for s in scenarios if s['analysis'] == 'optimization' and s['threshold_m'] == t and s['status'] == 'complete' and s.get('summary', {}).get('solver_status') == 'Optimal'})
             options.append({'threshold_m': t, 'k_values': ks if 0 in ks else []})
+        optimization_trend = []
+        current_option = next((option for option in options if option['threshold_m'] == result['threshold']), None)
+        total = result['coverage_summary']['21:00']['total_population']
+        if self.config is not None and current_option and total > 0:
+            for k in current_option['k_values']:
+                try:
+                    scenario = result if k == result['k'] else validate(self.config, k_override=k)
+                except InputError:
+                    continue
+                summary = scenario['optimization_summary']
+                optimization_trend.append({'k': k, 'population': summary['optimized_population'],
+                                           'rate': 100 * summary['optimized_population'] / total})
         return {'loaded': True, 'revision': self.revision, 'label': result['label'], 'version': result['version'], 'mode': result['mode'],
                 'threshold_m': result['threshold'], 'k': result['k'], 'options': options,
+                'optimization_trend': optimization_trend,
                 'coverage': result['coverage_summary'], 'optimization': result['optimization_summary'],
                 'grids': grids, 'selected_facilities': selected, 'grid_count': len(grids), 'map_crs': str(display_crs),
                 'scenario_scope': result['metadata'].get('scenario_scope'),

@@ -58,7 +58,7 @@ const actionsDisabled = computed(() => props.disabled || props.busy || !threshol
     <p v-if="!kValid" class="field-error">K 需为 0–1,000 之间的整数</p>
     <p v-else class="field-hint">优化以工作日 21:00 现状为基线，最多选择 K 家。</p>
 
-    <div class="action-stack">
+    <div id="run-step" class="action-stack" tabindex="-1">
       <button data-testid="run-coverage" class="button-primary" :disabled="actionsDisabled" @click="emit('run-coverage')">
         <span class="button-icon">◉</span>{{ busy ? '正在计算…' : '开始覆盖分析' }}
       </button>
