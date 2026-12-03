@@ -140,3 +140,13 @@ B01（赵新雨）已于 2026-12-02 交付统一边界包，供给侧已接入�
 - **图件**：三张图改为双部件边界 + 飞地插图（主图幅 141 家，飞地及周边 6 家入插图），旧版“主环、缺飞地”问题消除
 - **契约表未加列**：`hospitals.csv` 仍是 12 列，圈层只在 `supply_review_log.csv`（`ring`/`ring_source_value`/`ring_in_enclave`/`in_zone_5km`）与图层 `TIER` 字段中；后端若要用圈层，请从这两处取，不要自己按坐标重算，否则又会与统计表不一致
 - 校验项由 20 增至 23（新增 `RING_CROSSCHECK`、`RING_OUTSIDE_ZONE`、`ENCLAVE_FACILITIES`），错误 0
+
+### 2026-12-03 陈淼接入复核
+
+在提交7685dcb上复核。使用最新版build_supply_dataset.py和本地医院源表生成 data/processed/supply_local_2026-12-03。因本机未交付B01边界及年龄推定表，显式采用 --boundary none --research-zone none --age-inference none，圈层保留源表，87家年龄仍未知。metadata使用独立source_version=supply_local_2026-12-03及acceptance_status=pending，避免与组内完整交付包混版。
+
+本地输出147家医院、14:00开放135家、21:00开放34家、107家模拟候选（A16/B91）、81条服务时段。医院ID唯一、候选集合一致且全部夜间关闭等检查通过。与本地旧版相比16家状态或候选字段变化，backend_changes.csv逐项列出；backend_intake_check.json保存核对结果。最新供给口径覆盖本记录2026-12-01的139/22/119统计，21:00结束时刻按在诊处理。
+
+验证结果为pytest 82项、前端34项、空间分析49项通过，类型检查及构建通过，完整Test-DevIntegration.ps1通过并释放测试端口。空间分析测试有临时DBF未关闭的ResourceWarning，测试结果成功。此轮未进行新版网页浏览器视觉验收。
+
+当前仍待交付B01主体及5km外扩区文件、同批人口表与栅格、正式道路矩阵和network_metadata及组内验收记录。医院年龄推定表可由供给组交付并保留推定标记。缺这些材料时不能复现完整同版本reference/real_scenario包或生成正式覆盖结论。
