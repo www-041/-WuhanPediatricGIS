@@ -47,8 +47,8 @@ def load_sources(config_path):
     if not isinstance(version, str) or not version.strip():
         raise ValueError("A delivery dataset_version is required.")
     records = config["files"]
-    if set(records) != SOURCE_ROLES:
-        raise ValueError(f"Source roles differ: {sorted(SOURCE_ROLES ^ records.keys())}")
+    if not SOURCE_ROLES <= records.keys() or set(records) - SOURCE_ROLES - {"od_receipt", "population_grid"}:
+        raise ValueError(f"Source roles differ: {sorted(SOURCE_ROLES ^ (records.keys() - {'od_receipt', 'population_grid'}))}")
     paths, checks = {}, {}
     for role, record in records.items():
         path = (config_path.parent / record["file"]).resolve()
@@ -87,6 +87,53 @@ def boundary_parts(collection, version):
         raise ValueError("The B01 boundary and surrounding zone must each preserve two parts.")
     return sorted(parts, key=lambda part: part.area, reverse=True)
 
+
+
+def bind_delivered_od(receipt_path, hospitals, population, hashes):
+    receipt = load_json(receipt_path)
+    root = receipt_path.parent.resolve()
+    if receipt.get("data_label") != LABEL or receipt.get("acceptance_status") != "pending":
+        raise ValueError("Expected a pending road delivery audit manifest.")
+    road = receipt["source_road_hashes"]
+    for suffix in (".shp", ".shx", ".dbf", ".prj"):
+        key = "motor_roads" if suffix == ".shp" else "motor_roads" + suffix
+        if road[suffix] != hashes[key]:
+            raise ValueError(f"Selected network differs from the OD delivery: {suffix}")
+
+    def artifact(role):
+        record = receipt["files"][role]
+        path = (root / record["file"]).resolve()
+        if not path.is_relative_to(root) or sha256(path) != record["sha256"]:
+            raise ValueError(f"Missing or changed road delivery artifact: {role}")
+        return path
+
+    project = Transformer.from_crs(4326, 4547, always_xy=True).transform
+    for role, key, records in (("hospitals", "facility_id", hospitals),
+                               ("population_points", "grid_id", population)):
+        published = rows(artifact(role))
+        delivered = {r[key]: r for r in published}
+        if len(delivered) != len(published) or set(delivered) != {r[key] for r in records}:
+            raise ValueError(f"Different IDs in {role} and delivered OD points.")
+        for row in records:
+            other = delivered[row[key]]
+            if role == "hospitals":
+                if any(row[flag] != other[flag] for flag in ("out14", "out21", "eligible_extension")):
+                    raise ValueError(f"Supply status differs from delivered OD hospital: {row[key]}")
+                x, y = project(float(row["lon"]), float(row["lat"]))
+                tolerance = .1
+            else:
+                if not math.isclose(float(row["pop_0_14"]), float(other["pop_0_14"]), abs_tol=1e-6, rel_tol=0):
+                    raise ValueError(f"Population differs from delivered OD point: {row[key]}")
+                x, y = float(row["x_4547"]), float(row["y_4547"])
+                tolerance = .001
+            if not math.hypot(x - float(other["x_4547"]), y - float(other["y_4547"])) <= tolerance:
+                raise ValueError(f"Coordinate differs from delivered OD point: {row[key]}")
+    if receipt["statistics"]["invalid_direction_records"] or receipt["statistics"]["invalid_length_weight_records"]:
+        raise ValueError("Road delivery direction or length weights failed audit.")
+    matrix, metadata = artifact("distance_matrix"), artifact("network_metadata")
+    return {"matrix": str(matrix), "metadata": str(metadata), "matrix_sha256": sha256(matrix),
+            "metadata_sha256": sha256(metadata),
+            "large_access_gap_count": sum(receipt["statistics"]["snap_above_100m"].values())}
 
 
 def prepare(project, stage, sources, *, build_review=False):
@@ -160,12 +207,23 @@ def prepare(project, stage, sources, *, build_review=False):
     ids = {row["grid_id"] for row in population_rows}
     if len(ids) != len(population_rows) or "" in ids:
         raise ValueError("Population table has duplicate or blank IDs.")
+    official = {}
+    if build_review:
+        if "population_grid" not in inputs:
+            raise ValueError("Review calculation requires the supplied same-version population grid polygons.")
+        layer = load_json(inputs["population_grid"])
+        if layer.get("type") != "FeatureCollection" or layer.get("crs") is not None or layer.get("dataset_version") != version:
+            raise ValueError("Expected WGS84 population polygons with the same delivery version.")
+        official = {f["properties"]["grid_id"]: f for f in layer["features"]}
+        if len(official) != len(layer["features"]) or set(official) != ids:
+            raise ValueError("Population polygons and OD point IDs differ.")
     point_scope = [0, 0]
     pixel_scope = [0, 0]
     with rasterio.open(raster_path) as raster:
         if raster.crs is None or raster.crs.to_epsg() != 4547:
             raise ValueError("Expected EPSG:4547 population raster.")
         transformer = Transformer.from_crs(raster.crs, 4326, always_xy=True)
+        to_raster = Transformer.from_crs(4326, raster.crs, always_xy=True).transform
         values = raster.read(1, masked=True)
         cells = set()
         for row in population_rows:
@@ -187,10 +245,23 @@ def prepare(project, stage, sources, *, build_review=False):
             for index, part in enumerate(area_parts):
                 pixel_scope[index] += int(part.intersects(pixel))
             ring = [transformer.transform(*corner) for corner in projected_ring]
+            geometry = {"type": "Polygon", "coordinates": [ring]}
+            if official:
+                feature = official[row["grid_id"]]
+                source_geometry = shape(feature["geometry"])
+                polygon = transform(source_geometry, to_raster, interleaved=False)
+                if polygon.geom_type not in {"Polygon", "MultiPolygon"} or not polygon.is_valid or polygon.is_empty:
+                    raise ValueError(f"Invalid population grid polygon: {row['grid_id']}")
+                # Permit an official clipped footprint, but require the source cell and demand point.
+                if not pixel.buffer(.02).covers(polygon) or not polygon.buffer(.02).covers(point) or not math.isclose(
+                    float(feature["properties"]["pop_0_14"]), float(row["pop_0_14"]), abs_tol=1e-6, rel_tol=0
+                ):
+                    raise ValueError(f"Population polygon differs from raster or OD point: {row['grid_id']}")
+                geometry = mapping(source_geometry)
             population.append({
-                "type": "Feature", "geometry": {"type": "Polygon", "coordinates": [ring]},
+                "type": "Feature", "geometry": geometry,
                 "properties": {"grid_id": row["grid_id"], "pop_0_14": float(row["pop_0_14"]),
-                               "geometry_status": "raster_pixel_reference", "data_label": LABEL},
+                               "geometry_status": "source_population_grid" if official else "raster_pixel_reference", "data_label": LABEL},
             })
         if len(cells) != values.count():
             raise ValueError("Population points do not represent all valid raster cells.")
@@ -220,6 +291,9 @@ def prepare(project, stage, sources, *, build_review=False):
              "population_pixels_touching_boundary_parts": pixel_scope,
              "road_segments_touching_research_zone_parts": road_scope,
              "population_points_outside_boundary": len(population_rows) - sum(point_scope)}
+    if build_review and "od_receipt" not in inputs:
+        raise ValueError("Review calculation requires a delivered OD audit manifest in od_receipt.")
+    delivered_od = bind_delivered_od(inputs["od_receipt"], hospital_rows, population_rows, hashes) if build_review else None
     if build_review and (not all(point_scope) or not all(road_scope) or scope["population_points_outside_boundary"]):
         raise ValueError(f"Review calculation requires matching demand and network scope across B01 parts: {scope}")
     reference.mkdir()
@@ -258,7 +332,7 @@ def prepare(project, stage, sources, *, build_review=False):
              *sorted((source / "tables").iterdir()), *sorted((source / "network").iterdir())]
     write_json(source / "checks/source_manifest.json", [{"source": str(path), "sha256": sha256(path)} for path in paths])
     configuration = source / "source_config.json"
-    write_json(configuration, {"d01_root": str(source), "dataset_version": version})
+    write_json(configuration, {"d01_root": str(source), "dataset_version": version, "delivered_od": delivered_od})
     build(project, configuration, reference, scenario)
     return manifest
 
