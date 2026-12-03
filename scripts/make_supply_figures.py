@@ -9,10 +9,14 @@
 
 边界说明
 --------
-底图边界默认读 data/raw/boundary_2026-12-01/wuchang_boundary_wgs84.geojson，
-来源为道路数据交付包中的 wuchang_boundary.shp（OSM 主环，ODbL，Geofabrik 2026-10-18），
-已由 EPSG:4547 反算为 WGS84。**该边界不含石洞街道飞地**，故图面注明、并在脚注说明
-南部 6 家机构超出 5 km 缓冲带的原因。待 B01 确认含飞地的统一版本后，替换该文件重跑即可。
+底图边界默认读 data/raw/boundary_2026-12-02/wuchang_boundary_wgs84.geojson，
+即 B01 赵新雨 2026-12-02 边界包（wuchang_boundary_gk38.shp，EPSG:4547，源 OSM，ODbL）
+经 scripts/prepare_boundary.py 转出的 WGS84 版本。**单要素双部件**：主体 96.382 km² +
+石洞街道飞地 3.792 km²，飞地距主体 15.76 km，故主图幅只画主体、飞地（及其周边机构）
+另出右下插图；只取最大部件会让 WH107 与另外 5 家江夏机构从图上消失。
+
+成图输出 300 dpi PNG（任务书 §6 与 SUPPLY_ACCEPTANCE §6 的统一要求），
+同时缩略显示的分级配色与图例不影响可读性。
 
 用法
 ----
@@ -37,6 +41,10 @@ from matplotlib.patches import Patch
 
 matplotlib.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 matplotlib.rcParams["axes.unicode_minus"] = False
+
+#: 成图分辨率。任务书 §6 与 SUPPLY_ACCEPTANCE §6 要求高清专题图（≥300 dpi），
+#: 200 dpi 仅够屏幕预览，报告与答辩打印会发虚，故统一提到 300。
+DPI = 300
 
 CATEGORY_STYLE = {
     "儿童专科医院": ("#B2182B", "o", 90),
@@ -350,7 +358,7 @@ def figure_01(features: list[dict], out: Path, rings) -> Path:
     main_rings = rings[:1] if rings else rings
     bounds = extent(main_features, main_rings)
     _inside, outside = split_by_band(features, rings)
-    fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=200)
+    fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=DPI)
     set_extent(ax, bounds, (bounds[2] + bounds[3]) / 2)
     add_graticule(ax)
     if rings:
@@ -427,7 +435,7 @@ def figure_01(features: list[dict], out: Path, rings) -> Path:
         "圈层按边界包重算：区内为核心，边界线外 2 km 内为紧邻，2–5 km 为周边。",
     )
     path = out / "fig01_hospital_category.png"
-    fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="white")
+    fig.savefig(path, dpi=DPI, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return path
 
@@ -438,7 +446,7 @@ def figure_02(features: list[dict], out: Path, rings) -> Path:
     bounds = extent(main_features, main_rings)
     _inside, outside = split_by_band(features, rings)
     lat_mid = (bounds[2] + bounds[3]) / 2
-    fig, axes = plt.subplots(1, 2, figsize=(14.8, 9.2), dpi=200)
+    fig, axes = plt.subplots(1, 2, figsize=(14.8, 9.2), dpi=DPI)
     panels = [
         ("MAP02_PANEL14", "（a）工作日 14:00 普通儿科门诊"),
         ("MAP02_PANEL21", "（b）工作日 21:00 普通儿科门诊"),
@@ -513,7 +521,7 @@ def figure_02(features: list[dict], out: Path, rings) -> Path:
     add_enclave_inset(axes[1], rings, enclave_features, loc=[0.860, 0.445, 0.128, 0.215])
     fig.subplots_adjust(left=0.048, right=0.850, top=0.915, bottom=0.185, wspace=0.08)
     path = out / "fig02_daynight_open.png"
-    fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="white")
+    fig.savefig(path, dpi=DPI, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return path
 
@@ -523,7 +531,7 @@ def figure_03(features: list[dict], out: Path, rings) -> Path:
     main_rings = rings[:1] if rings else rings
     bounds = extent(main_features, main_rings)
     _inside, outside = split_by_band(features, rings)
-    fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=200)
+    fig, ax = plt.subplots(figsize=(12.4, 8.6), dpi=DPI)
     set_extent(ax, bounds, (bounds[2] + bounds[3]) / 2)
     add_graticule(ax)
     if rings:
@@ -572,7 +580,7 @@ def figure_03(features: list[dict], out: Path, rings) -> Path:
         "候选口径：有普通儿科门诊 + 21:00 未开放 + 有下午门诊基础；A 层＝21:00 门诊关闭但急诊可及。模拟资格，不得视为机构承诺。",
     )
     path = out / "fig03_extension_candidates.png"
-    fig.savefig(path, dpi=200, bbox_inches="tight", facecolor="white")
+    fig.savefig(path, dpi=DPI, bbox_inches="tight", facecolor="white")
     plt.close(fig)
     return path
 
