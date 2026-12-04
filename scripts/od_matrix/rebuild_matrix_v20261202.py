@@ -14,6 +14,8 @@
 
 口径与 build_distance_matrix.py 一致：弧段挂点、主连通分量、有向 Dijkstra、米制。
 distance_m 不含起终点到路网的接入距离（网络内净距离）。
+任一端无有效挂点时标记 unknown，并留空 distance_m。
+可用 --output-dir 指定新输出目录；拒绝覆盖既有矩阵、诊断或摘要。
 """
 import argparse
 import csv
@@ -79,13 +81,23 @@ def main():
                     help="允许点吸附到隧道/桥梁段。默认禁止：隧道与跨江大桥中途无出入口，"
                          "把起点/终点吸到设施中段等于让其从设施内部出发，"
                          "会系统性低估距离（C1/C2 曾因此偏短 30%%）。")
+    ap.add_argument("--output-dir", type=Path, default=BASE,
+                    help="输出目录（默认当前目录）。已有输出文件时停止。")
     args = ap.parse_args()
+    if args.multisnap < 0:
+        ap.error("--multisnap 必须为非负整数。")
     suffix = f"_multisnap{args.multisnap}" if args.multisnap > 0 else ""
     if args.allow_bt_snap:
         suffix += "_allowbt"
-    out_matrix = OUT_MATRIX.with_name(OUT_MATRIX.stem + suffix + OUT_MATRIX.suffix)
-    out_snap = OUT_SNAP.with_name(OUT_SNAP.stem + suffix + OUT_SNAP.suffix)
-    out_sum = OUT_SUM.with_name(OUT_SUM.stem + suffix + OUT_SUM.suffix)
+    def output_path(template):
+        return args.output_dir / template.relative_to(BASE).with_name(
+            template.stem + suffix + template.suffix
+        )
+
+    out_matrix, out_snap, out_sum = map(output_path, (OUT_MATRIX, OUT_SNAP, OUT_SUM))
+    for path in (out_matrix, out_snap, out_sum):
+        if path.exists() or path.is_symlink():
+            ap.error(f"输出已存在：{path}。请使用 --output-dir 指定新目录。")
 
     t0 = time.time()
     print("=" * 72)
@@ -125,57 +137,49 @@ def main():
 
     ps = [{"id": p["id"], "x": p["x"], "y": p["y"]} for p in pops]
     fs = [{"id": f["id"], "x": f["x"], "y": f["y"]} for f in facs]
-    if args.multisnap > 0:
-        cp = B.snap_candidates(ps, ax, ay, bx, by, mask, k=args.multisnap)
-        cf = B.snap_candidates(fs, ax, ay, bx, by, mask, k=args.multisnap)
-        sn_p = [c[0] for c in cp]
-        sn_f = [c[0] for c in cf]
-        print(f"      吸附口径 multisnap K={args.multisnap}"
-              f"（格点 {sum(1 for c in cp if len(c) > 1)}/{len(cp)}、"
-              f"医院 {sum(1 for c in cf if len(c) > 1)}/{len(cf)} 有多个候选）")
-    else:
-        cp = cf = None
-        sn_p = B.snap_points(ps, ax, ay, bx, by, mask)
-        sn_f = B.snap_points(fs, ax, ay, bx, by, mask)
-    print(f"[3/5] 挂点完成  起点中位 {sorted(s['dist'] for s in sn_p)[len(sn_p)//2]:.1f} m"
-          f" | 终点中位 {sorted(s['dist'] for s in sn_f)[len(sn_f)//2]:.1f} m")
+    def get_candidates(points):
+        if args.multisnap:
+            return B.snap_candidates(points, ax, ay, bx, by, mask, k=args.multisnap)
+        return [[snap] for snap in B.snap_points(points, ax, ay, bx, by, mask)]
 
-    if cp is not None:
-        snaps = [(f"P:{p['id']}#{j}", s) for p, cs in zip(pops, cp)
-                 for j, s in enumerate(cs)]
-        snaps += [(f"F:{f['id']}#{j}", s) for f, cs in zip(facs, cf)
-                  for j, s in enumerate(cs)]
-    else:
-        snaps = [(f"P:{i}", s) for i, s in zip([p["id"] for p in pops], sn_p)]
-        snaps += [(f"F:{i}", s) for i, s in zip([f["id"] for f in facs], sn_f)]
+    cp, cf = get_candidates(ps), get_candidates(fs)
+    sn_p, sn_f = [c[0] for c in cp], [c[0] for c in cf]
+
+    def eligible(snap):
+        return bool(mask[snap["seg"]]) and snap["dist"] <= B.SNAP_TOL_M
+
+    def located_points(prefix, points, candidates):
+        return [
+            [(f"{prefix}:{point['id']}#{j}", snap)
+             for j, snap in enumerate(choices) if eligible(snap)]
+            for point, choices in zip(points, candidates)
+        ]
+
+    pop_locations = located_points("P", pops, cp)
+    fac_locations = located_points("F", facs, cf)
+    print(f"[3/5] 有效挂点：人口 {sum(map(bool, pop_locations))}/{len(pops)}"
+          f" | 医院 {sum(map(bool, fac_locations))}/{len(facs)}")
+
+    snaps = [item for locations in pop_locations + fac_locations for item in locations]
     adj, n_v, vmap, em, i2k = B.build_graph(segs, snaps, pins)
-    print(f"      图 {n_v:,} 结点 / {len(em):,} 有向边")
+    print(f"      图 {n_v:,} 结点 / {sum(map(len, adj)):,} 有向边")
 
-    print(f"[4/5] Dijkstra {len(pops)} 次 ...")
+    fac_nodes = [[vmap[key]["node"] for key, _ in locations] for locations in fac_locations]
+    print(f"[4/5] 求解 {len(pops)} 个人口点 ...")
     rows = []
-    reach = 0
-    fac_nodes = None
-    if cf is not None:
-        fac_nodes = [[vmap[f"F:{f['id']}#{j}"]["node"] for j in range(len(cf[fi]))]
-                     for fi, f in enumerate(facs)]
-    for k, p in enumerate(pops, 1):
-        if cp is not None:
-            ds = [B.dijkstra(adj, vmap[f"P:{p['id']}#{j}"]["node"], n_v)
-                  for j in range(len(cp[k - 1]))]
-        else:
-            ds = [B.dijkstra(adj, vmap[f"P:{p['id']}"]["node"], n_v)]
-        for fi, f in enumerate(facs):
-            if fac_nodes is not None:
-                dist = min((d[n] for d in ds for n in fac_nodes[fi]), default=INF)
+    for k, (p, locations) in enumerate(zip(pops, pop_locations), 1):
+        ds = [B.dijkstra(adj, vmap[key]["node"], n_v) for key, _ in locations]
+        for f, nodes in zip(facs, fac_nodes):
+            dist = min((d[node] for d in ds for node in nodes), default=INF)
+            if not locations or not nodes:
+                status = "unknown"
             else:
-                dist = ds[0][vmap[f"F:{f['id']}"]["node"]]
-            ok = dist != INF
-            reach += ok
+                status = "reachable" if dist < INF else "unreachable"
             rows.append({
                 "grid_id": p["id"],
                 "facility_id": f["id"],
-                "distance_m": str(int(round(dist))) if ok else "",
-                "route_status": "reachable" if ok else "unreachable",
+                "distance_m": str(int(round(dist))) if status == "reachable" else "",
+                "route_status": status,
             })
         if k % 20 == 0 or k == len(pops):
             print(f"      {k}/{len(pops)}  已完成 {len(rows):,} 行  "
@@ -183,7 +187,7 @@ def main():
 
     print(f"[5/5] 写出 ...")
     out_matrix.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_matrix, "w", encoding="utf-8-sig", newline="") as fh:
+    with open(out_matrix, "x", encoding="utf-8-sig", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=["grid_id", "facility_id",
                                            "distance_m", "route_status"])
         w.writeheader()
@@ -197,6 +201,7 @@ def main():
             "snap_x": f"{s['cx']:.2f}", "snap_y": f"{s['cy']:.2f}",
             "snap_dist_m": f"{s['dist']:.2f}",
             "within_tol": "1" if s["dist"] <= B.SNAP_TOL_M else "0",
+            "snap_valid": "1" if eligible(s) else "0",
             "seg_index": s.get("seg", ""),
             "nearest_name": segs[s["seg"]]["name"] if "seg" in s else "",
             "nearest_fclass": segs[s["seg"]]["fclass"] if "seg" in s else "",
@@ -208,12 +213,13 @@ def main():
             "snap_x": f"{s['cx']:.2f}", "snap_y": f"{s['cy']:.2f}",
             "snap_dist_m": f"{s['dist']:.2f}",
             "within_tol": "1" if s["dist"] <= B.SNAP_TOL_M else "0",
+            "snap_valid": "1" if eligible(s) else "0",
             "seg_index": s.get("seg", ""),
             "nearest_name": segs[s["seg"]]["name"] if "seg" in s else "",
             "nearest_fclass": segs[s["seg"]]["fclass"] if "seg" in s else "",
         })
     out_snap.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_snap, "w", encoding="utf-8-sig", newline="") as fh:
+    with open(out_snap, "x", encoding="utf-8-sig", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(snap_rows[0].keys()))
         w.writeheader()
         w.writerows(snap_rows)
@@ -237,13 +243,14 @@ def main():
         "pairs": len(rows),
         "reachable": st["reachable"],
         "unreachable": st["unreachable"],
+        "unknown": st["unknown"],
         "distance_m_includes_snap": False,
         "snap_tolerance_m": B.SNAP_TOL_M,
         "snap_exclude_bridge_tunnel": not args.allow_bt_snap,
         "snap_excluded_segments": n_bt,
         "multisnap_k": args.multisnap,
         "graph_nodes": n_v,
-        "graph_edges": len(em),
+        "graph_edges": sum(map(len, adj)),
         "distance_m": {
             "min": min(dists) if dists else None,
             "max": max(dists) if dists else None,
@@ -268,15 +275,16 @@ def main():
         ],
         "elapsed_s": round(time.time() - t0, 1),
     }
-    out_sum.write_text(json.dumps(summary, ensure_ascii=False, indent=2),
-                       encoding="utf-8")
+    with out_sum.open("x", encoding="utf-8") as fh:
+        json.dump(summary, fh, ensure_ascii=False, indent=2)
 
     print()
     print("=" * 72)
     print(f"完成  {len(rows):,} 行 | reachable {st['reachable']:,} | "
-          f"unreachable {st['unreachable']:,}")
-    print(f"距离 中位 {summary['distance_m']['median']:,} m | "
-          f"最大 {summary['distance_m']['max']:,} m")
+          f"unreachable {st['unreachable']:,} | unknown {st['unknown']:,}")
+    if dists:
+        print(f"距离 中位 {summary['distance_m']['median']:,} m | "
+              f"最大 {summary['distance_m']['max']:,} m")
     print(f"矩阵  {out_matrix}")
     print(f"诊断  {out_snap}")
     print(f"摘要  {out_sum}")
