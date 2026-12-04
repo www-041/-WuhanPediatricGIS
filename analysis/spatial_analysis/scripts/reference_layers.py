@@ -17,6 +17,10 @@ class ReferenceLayers:
         data=json.loads(manifest.read_text(encoding='utf-8'))
         if data.get('data_label') != LABEL or data.get('analysis_ready') is not False:
             raise ValueError('参考图层状态配置错误')
+        if data.get('state') == 'partial' and data.get('acceptance_status') == 'pending':
+            return data
+        if data.get('state') != 'ready':
+            raise ValueError('参考图层状态配置错误')
         if any(not (self.root/(name+'.geojson')).is_file() for name in LAYER_NAMES):
             raise ValueError('参考图层文件不完整')
         return data

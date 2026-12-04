@@ -44,9 +44,11 @@ type CategoryKey = (typeof categories)[number]['key']
 
 const reference = computed(() => props.reference?.state === 'ready'
   && props.reference.data_label === 'REAL_REFERENCE_ONLY' ? props.reference : null)
+const figureCatalog = computed(() => props.reference?.data_label === 'REAL_REFERENCE_ONLY'
+  && (props.reference.state === 'ready' || props.reference.state === 'partial') ? props.reference : null)
 const deliveredFigures = computed(() => new Map(
-  (reference.value?.maps ?? [])
-    .filter(figure => figure.dataset_version === reference.value?.dataset_version)
+  (figureCatalog.value?.maps ?? [])
+    .filter(figure => figure.dataset_version === figureCatalog.value?.dataset_version)
     .map(figure => [figure.map_id, { ...figure, url: referenceApi.figureUrl(figure.map_id) }])
 ))
 

@@ -51,6 +51,25 @@ class ReferenceLayerTests(unittest.TestCase):
         for path in ['/api/reference/layers/coverage','/api/reference/layers/../../manifest.json','/api/reference/facilities/../../manifest.json']:
             with self.assertRaises(HTTPError):self.get(path)
 
+    def test_partial_manifest_serves_figures_without_enabling_layers_or_model(self):
+        for name in LAYER_NAMES:
+            (self.root / (name + '.geojson')).unlink()
+        image = b'\x89PNG\r\n\x1a\n'
+        (self.root / 'road.png').write_bytes(image)
+        (self.root / 'manifest.json').write_text(json.dumps({
+            'state': 'partial', 'acceptance_status': 'pending', 'data_label': LABEL,
+            'analysis_ready': False, 'dataset_version': 'fixture',
+            'maps': [{'map_id': '07', 'dataset_version': 'fixture', 'figure_role': 'map07'}],
+            'files': {'map07': {'file': 'road.png'}},
+        }), encoding='utf-8')
+        self.assertEqual(self.get('/api/reference')['state'], 'partial')
+        with urlopen(self.base + '/api/reference/figures/07') as response:
+            self.assertEqual(response.headers.get_content_type(), 'image/png')
+            self.assertEqual(response.read(), image)
+        with self.assertRaises(HTTPError):
+            self.get('/api/reference/layers/roads')
+        self.assertFalse(self.get('/api/session')['state']['loaded'])
+
     def test_reference_store_cannot_claim_model_acceptance(self):
         (self.root/'manifest.json').write_text(json.dumps({'state':'ready','data_label':LABEL,'analysis_ready':True}))
         with self.assertRaises(HTTPError):self.get('/api/reference')
