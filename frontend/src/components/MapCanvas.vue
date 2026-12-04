@@ -24,6 +24,9 @@ const props = defineProps<{
   focusedFacility?: Facility | null
   active?: boolean
   referenceReady?: boolean
+  referenceResearchZone?: boolean
+  referenceDemandPoints?: boolean
+  referenceRoadAccess?: boolean
 }>()
 const emit = defineEmits<{ facilitySelected: [facilityId: string]; gridSelected: [properties: Record<string, unknown>] }>()
 
@@ -32,7 +35,11 @@ const layerMenu = ref<HTMLDetailsElement | null>(null)
 const mapMessage = ref('')
 const baseMapFailed = ref(false)
 const loadedLayers = ref(new Set<string>())
-const layersVisible = reactive({ study_area: true, roads: props.mode === 'synthetic_demo', population: true, coverage: true, facilities: true, selected: true })
+const layersVisible = reactive({
+  study_area: true, roads: props.mode === 'synthetic_demo', population: true,
+  research_zone: false, population_points_layer: false, coverage: true, facilities: true, selected: true,
+  access_points: false, access_lines: false,
+})
 let map: Map | undefined
 let currentLayers: Record<string, VectorLayer<VectorSource>> = {}
 let focusLayer: VectorLayer<VectorSource> | undefined
@@ -41,12 +48,23 @@ let layerGeneration = 0
 let analysisGeneration = 0
 
 const layerNames = computed<Record<string, string>>(() => ({
-  study_area: props.mode === 'synthetic_demo' ? '抽象范围' : '研究范围',
+  study_area: props.mode === 'synthetic_demo' ? '抽象范围'
+    : props.referenceResearchZone ? '武昌区行政边界' : '研究范围',
+  ...(props.referenceResearchZone ? { research_zone: '5 km 外扩研究范围' } : {}),
   roads: props.mode === 'synthetic_demo' ? '测试线要素' : '道路网络',
-  population: props.mode === 'synthetic_demo' ? '儿童人口点' : '儿童人口网格', coverage: '覆盖状态', facilities: '医疗机构点', selected: '优化候选',
+  ...(props.referenceRoadAccess ? { access_points: '路网接入点', access_lines: '路网接入线' } : {}),
+  population: props.mode === 'synthetic_demo' ? '儿童人口点' : '儿童人口网格',
+  ...(props.referenceDemandPoints ? { population_points_layer: '儿童人口需求点' } : {}),
+  coverage: '覆盖状态', facilities: '医疗机构点', selected: '优化候选',
 }))
 const referenceOnly = computed(() => props.mode === 'real_validated' && !props.dataReady && props.referenceReady)
 const realRoadStyle = new Style({ stroke: new Stroke({ color: '#8195aa', width: 1 }) })
+const researchZoneStyle = new Style({ stroke: new Stroke({ color: '#53744e', width: 1.5, lineDash: [7, 4] }) })
+const demandPointStyle = new Style({ image: new CircleStyle({ radius: 4, fill: new Fill({ color: '#a47826' }),
+  stroke: new Stroke({ color: '#fff', width: 1.5 }) }) })
+const accessPointStyle = new Style({ image: new CircleStyle({ radius: 4, fill: new Fill({ color: '#237479' }),
+  stroke: new Stroke({ color: '#fff', width: 1.5 }) }) })
+const accessLineStyle = new Style({ stroke: new Stroke({ color: '#237479', width: 1.8, lineDash: [4, 3] }) })
 const demoRoadStyle = new Style({ stroke: new Stroke({ color: '#9aa9ba', width: 2, lineDash: [5, 5] }) })
 const populationStyles = ['rgba(174,207,232,.32)','rgba(120,174,215,.42)','rgba(65,128,181,.48)','rgba(28,85,136,.57)'].map(color => new Style({ fill: new Fill({ color }), stroke: new Stroke({ color: 'rgba(66,112,151,.45)', width: .8 }) }))
 
@@ -55,12 +73,19 @@ function layerStyle(name: string) {
     const attributes = feature.getProperties()
     if (name === 'study_area') return new Style({ fill: new Fill({ color: 'rgba(61, 112, 165, 0.06)' }), stroke: new Stroke({ color: '#89a6c5', width: 1.5, lineDash: [8, 5] }) })
     if (name === 'roads') return props.mode === 'synthetic_demo' ? demoRoadStyle : realRoadStyle
+    if (name === 'research_zone') return researchZoneStyle
+    if (name === 'population_points_layer') return demandPointStyle
+    if (name === 'access_points') return accessPointStyle
+    if (name === 'access_lines') return accessLineStyle
     if (name === 'population' || name === 'coverage') {
       if (name === 'population' && feature.getGeometry()?.getType().includes('Polygon')) {
         const population = Number(attributes.pop_0_14)
         return populationStyles[population < 500 ? 0 : population < 1000 ? 1 : population < 2000 ? 2 : 3]
       }
       const color = name === 'population' ? '#7892ac' : attributes.coverage_status === 'covered' ? '#1b9b84' : attributes.coverage_status === 'unknown' ? '#d99226' : '#c36c75'
+      if (feature.getGeometry()?.getType().includes('Polygon')) {
+        return new Style({ fill: new Fill({ color: color + 'a6' }), stroke: new Stroke({ color: '#fff', width: 1 }) })
+      }
       return new Style({ image: new CircleStyle({ radius: name === 'coverage' ? 7 : 5, fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }) })
     }
     const selected = name === 'selected' || attributes.selected === true
@@ -80,6 +105,7 @@ function addGeoJsonLayer(name: string, payload: object, visible = true) {
     features: new GeoJSON().readFeatures(payload, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }),
   })
   const layer = new VectorLayer({ source, style: layerStyle(name), visible })
+  if (name === 'facilities' || name === 'selected') layer.setZIndex(name === 'selected' ? 7 : 6)
   layer.set('layerName', name)
   currentLayers[name] = layer
   loadedLayers.value = new Set([...loadedLayers.value, name])
@@ -117,16 +143,17 @@ async function refreshLayers() {
 
   const query = { mode: props.mode }
   const getLayer = (name: string) => referenceOnly.value ? referenceApi.layer(name) : api.getLayer(name, query)
-  const required = await Promise.allSettled([
-    getLayer('study_area'),
-    getLayer('roads'),
-    getLayer('population'),
-    getLayer('facilities'),
-  ])
+  const names: (keyof typeof layersVisible)[] = ['study_area', 'roads', 'population', 'facilities']
+  const extras: (keyof typeof layersVisible)[] = []
+  if (props.referenceResearchZone) extras.push('research_zone')
+  if (props.referenceDemandPoints) extras.push('population_points_layer')
+  if (props.referenceRoadAccess) extras.push('access_lines', 'access_points')
+  const requestedLayers = [...names, ...extras]
+  const required = await Promise.allSettled([...names.map(getLayer), ...extras.map(referenceApi.layer)])
   if (!map || generation !== layerGeneration) return
-  const names = ['study_area', 'roads', 'population', 'facilities']
-  required.forEach((result, index) => {
-    if (result.status === 'fulfilled') addGeoJsonLayer(names[index], result.value, layersVisible[names[index] as keyof typeof layersVisible])
+  requestedLayers.forEach((name, index) => {
+    const result = required[index]
+    if (result?.status === 'fulfilled') addGeoJsonLayer(name, result.value, layersVisible[name])
   })
   if (required.some((result) => result.status === 'rejected')) {
     mapMessage.value = props.mode === 'synthetic_demo'
@@ -193,14 +220,22 @@ function toggleLayer(name: keyof typeof layersVisible) {
   currentLayers[name]?.setVisible(layersVisible[name])
 }
 
+function readCoordinate(value: unknown): number {
+  if (typeof value === 'number') return value
+  if (typeof value === 'string' && value.trim()) return Number(value)
+  return NaN
+}
+
 function focusFacility() {
   if (!map) return
   if (focusLayer) map.removeLayer(focusLayer)
   focusLayer = undefined
   const facility = props.focusedFacility
-  if (!facility || !Number.isFinite(facility.lon) || !Number.isFinite(facility.lat)
-    || Math.abs(facility.lon) > 180 || Math.abs(facility.lat) > 85.051129) return
-  const coordinate = fromLonLat([facility.lon, facility.lat])
+  if (!facility) return
+  const lon = readCoordinate(facility.lon)
+  const lat = readCoordinate(facility.lat)
+  if (!Number.isFinite(lon) || !Number.isFinite(lat) || Math.abs(lon) > 180 || Math.abs(lat) > 85.051129) return
+  const coordinate = fromLonLat([lon, lat])
   const feature = new Feature({ geometry: new Point(coordinate), facility_id: facility.facility_id })
   focusLayer = new VectorLayer({
     source: new VectorSource({ features: [feature] }),
@@ -233,7 +268,7 @@ onMounted(() => {
     const feature = map?.forEachFeatureAtPixel(event.pixel, (candidate) => candidate, {
       hitTolerance: 4,
       layerFilter: layer => layer === focusLayer || layer === currentLayers.facilities || layer === currentLayers.selected
-        || layer === currentLayers.population || layer === currentLayers.coverage,
+        || layer === currentLayers.population_points_layer || layer === currentLayers.population || layer === currentLayers.coverage,
     })
     if (!feature) return
     const facilityId = feature.get('facility_id')
@@ -247,7 +282,8 @@ onMounted(() => {
   void refreshLayers()
 })
 
-watch(() => [props.mode, props.dataReady, props.referenceReady], () => void refreshLayers())
+watch(() => [props.mode, props.dataReady, props.referenceReady, props.referenceResearchZone,
+  props.referenceDemandPoints, props.referenceRoadAccess], () => void refreshLayers())
 watch(() => props.active, async active => {
   if (active !== false) {
     await nextTick()
@@ -284,8 +320,20 @@ onBeforeUnmount(() => {
       </button>
     </details>
     <div v-if="mode === 'synthetic_demo'" class="map-synthetic-note">抽象合成坐标 · 无真实底图 · 测试几何不参与距离计算</div>
-    <div v-if="referenceOnly && loadedLayers.has('population')" class="map-synthetic-note">真实来源图层 · 人口网格为栅格像元<br />蓝色由浅至深：&lt;500 / 500–999 / 1000–1999 / ≥2000 人<br />服务口径、研究区界及分析结果待核验</div>
+    <div v-if="loadedLayers.has('population') && (referenceOnly || (referenceDemandPoints && !coverageActive))" class="map-synthetic-note">
+      {{ referenceResearchZone ? 'B 组人口网格 · 含石洞街道飞地' : '真实来源图层 · 人口网格为栅格像元' }}<br />
+      蓝色由浅至深：&lt;500 / 500–999 / 1000–1999 / ≥2000 人
+      <template v-if="referenceOnly"><br />服务口径、研究区界及分析结果待核验</template>
+    </div>
     <div v-if="mapMessage" class="map-message">{{ mapMessage }}</div>
     <div v-if="baseMapFailed" class="basemap-warning">部分在线底图加载失败，请检查网络；已载入的专题图层仍保留。</div>
   </div>
 </template>
+
+<style scoped>
+.map-layer-switcher[open] { z-index: 8; max-height: calc(100% - 24px); overflow: auto; }
+.layer-dot-research_zone { border-style: dashed; border-color: #53744e; background: transparent; }
+.layer-dot-population_points_layer { border-color: #a47826; background: #a47826; }
+.layer-dot-access_points { border-color: #237479; background: #237479; }
+.layer-dot-access_lines { border: 0; border-top: 2px dashed #237479; border-radius: 0; background: transparent; height: 0; width: 10px; }
+</style>

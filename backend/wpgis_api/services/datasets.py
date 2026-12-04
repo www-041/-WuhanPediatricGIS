@@ -90,6 +90,7 @@ class DatasetService:
             base.update(state="invalid", message_zh="数据文件无法读取，请检查格式与编码", validation_error=str(exc))
             return base
         base["data_label"] = dataset.data_label
+        base["dataset_version"] = dataset.metadata.get("source_version") or dataset.metadata.get("study_area_version")
         base["validation"] = report.to_dict()
         if mode == "synthetic_demo":
             ready = dataset.is_synthetic and report.is_complete and report.error_count == 0

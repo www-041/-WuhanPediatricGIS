@@ -62,7 +62,7 @@ def load_sources(config_path):
         if not path.is_file() or sha256(path) != expected:
             raise ValueError(f"Missing or changed motor road sidecar {suffix}")
         checks[f"motor_roads{suffix}"] = expected
-    return version, paths, checks
+    return version, paths, checks, config.get("population_dataset_version", version)
 
 
 def summary(hospitals):
@@ -141,7 +141,7 @@ def prepare(project, stage, sources, *, build_review=False):
     from build_real_scenarios import build
 
     processed = stage / "data/processed"
-    version, inputs, hashes = load_sources(sources)
+    version, inputs, hashes, population_version = load_sources(sources)
     supply = load_json(inputs["supply_metadata"])
     area = load_json(inputs["study_area"])
     zone = load_json(inputs["research_zone"])
@@ -208,11 +208,11 @@ def prepare(project, stage, sources, *, build_review=False):
     if len(ids) != len(population_rows) or "" in ids:
         raise ValueError("Population table has duplicate or blank IDs.")
     official = {}
-    if build_review:
-        if "population_grid" not in inputs:
-            raise ValueError("Review calculation requires the supplied same-version population grid polygons.")
+    if build_review and "population_grid" not in inputs:
+        raise ValueError("Review calculation requires the supplied same-version population grid polygons.")
+    if "population_grid" in inputs:
         layer = load_json(inputs["population_grid"])
-        if layer.get("type") != "FeatureCollection" or layer.get("crs") is not None or layer.get("dataset_version") != version:
+        if layer.get("type") != "FeatureCollection" or layer.get("crs") is not None or layer.get("dataset_version") != population_version:
             raise ValueError("Expected WGS84 population polygons with the same delivery version.")
         official = {f["properties"]["grid_id"]: f for f in layer["features"]}
         if len(official) != len(layer["features"]) or set(official) != ids:
@@ -285,8 +285,9 @@ def prepare(project, stage, sources, *, build_review=False):
                           "properties": {"road_id": f"R{index:05d}", "name": road_attrs.get("NAME", ""),
                                          "road_class": road_attrs.get("FCLASS", ""), "data_label": LABEL}})
     bounds = area["features"]
-    for feature in bounds:
-        feature["properties"].update(data_label=LABEL)
+    for boundary in (bounds, zone["features"]):
+        for feature in boundary:
+            feature["properties"].update(data_label=LABEL, dataset_version=version)
     scope = {"population_points_inside_boundary_parts": point_scope,
              "population_pixels_touching_boundary_parts": pixel_scope,
              "road_segments_touching_research_zone_parts": road_scope,
@@ -296,9 +297,10 @@ def prepare(project, stage, sources, *, build_review=False):
     delivered_od = bind_delivered_od(inputs["od_receipt"], hospital_rows, population_rows, hashes) if build_review else None
     if build_review and (not all(point_scope) or not all(road_scope) or scope["population_points_outside_boundary"]):
         raise ValueError(f"Review calculation requires matching demand and network scope across B01 parts: {scope}")
-    reference.mkdir()
+    reference.mkdir(parents=True)
     files = {}
-    for name, features in {"facilities": facilities, "population": population, "roads": roads, "study_area": bounds}.items():
+    for name, features in {"facilities": facilities, "population": population, "roads": roads,
+                           "study_area": bounds, "research_zone": zone["features"]}.items():
         path = reference / f"{name}.geojson"
         write_json(path, {"type": "FeatureCollection", "data_label": LABEL, "is_synthetic": False,
                           "dataset_version": version, "analysis_ready": False, "features": features})
@@ -307,7 +309,7 @@ def prepare(project, stage, sources, *, build_review=False):
                 "dataset_version": version, "analysis_ready": False, "acceptance_status": "pending",
                 "display_crs": "EPSG:4326", "analysis_crs": "EPSG:4547", "files": files,
                 "counts": {name: value["count"] for name, value in files.items()},
-                "source_hashes": hashes, "boundary_version": boundary_version,
+                "source_hashes": hashes, "boundary_version": boundary_version, "population_dataset_version": population_version,
                 "facility_statistics": summary(hospitals), "boundary_scope": scope,
                 "population_total": sum(f["properties"]["pop_0_14"] for f in population),
                 "message_zh": "团队参考图层已接入，正式计算须通过路网距离及研究范围验收。"}

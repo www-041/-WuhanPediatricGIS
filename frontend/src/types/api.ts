@@ -9,6 +9,7 @@ export interface DataStatus {
   mode: DataMode
   state: 'ready' | 'pending' | 'invalid'
   data_label: string
+  dataset_version?: string | null
   is_synthetic: boolean
   message_zh: string
   files: Record<string, boolean>

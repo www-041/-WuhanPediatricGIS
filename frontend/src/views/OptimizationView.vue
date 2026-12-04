@@ -159,7 +159,7 @@ function changeThreshold(value: number) { threshold.value = value; optimization.
     </div>
 
     <!-- 地图区 -->
-    <section class="dashboard-map">
+    <section class="dashboard-map opt-map-panel">
       <div class="map-toolbar">
         <span class="map-heading-icon">✣</span>
         <div><strong>优化前后空间对比</strong><small>{{ mode === 'synthetic_demo' ? '合成测试 · 不对应真实位置' : '基线 vs MCLP 优化结果' }}</small></div>
@@ -218,12 +218,16 @@ function changeThreshold(value: number) { threshold.value = value; optimization.
 .compare-fill.infeasible { background: var(--divider); }
 .compare-value { color: var(--heading); font-size: 11px; font-weight: 700; text-align: right; }
 
-.map-toolbar { position: absolute; z-index: 5; top: 14px; left: 14px; display: flex; align-items: center; gap: 9px; padding: 8px 12px; border: 1px solid var(--card-border); border-radius: 13px; background: rgba(255,255,255,.92); box-shadow: var(--shadow-sm); }
+.opt-map-panel { gap: 12px; padding: 14px; }
+.map-toolbar { flex: 0 0 auto; align-self: flex-start; justify-content: flex-start; gap: 9px; padding: 8px 12px; border: 1px solid var(--card-border); border-radius: 13px; background: var(--card); box-shadow: var(--shadow-sm); }
 .map-heading-icon { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 8px; color: var(--on-accent); background: var(--spring-highlight); font-size: 14px; }
 .map-toolbar strong { color: var(--heading); font-size: 11px; }
 .map-toolbar small { color: var(--text-muted); font-size: 9px; }
 .map-toolbar div { display: flex; flex-direction: column; gap: 2px; }
-.opt-map-stage { position: absolute; inset: 0; padding: 66px 16px 16px; overflow: auto; }
-.map-empty { display: grid; height: 100%; place-items: center; }
-.map-caption { position: absolute; z-index: 6; bottom: 14px; left: 14px; right: 14px; margin: 0; padding: 10px 13px; border: 1px solid var(--card-border); border-radius: 12px; color: var(--text-muted); background: rgba(255,255,255,.94); font-size: 11px; }
+.opt-map-stage { display: flex; flex: 1 0 auto; min-width: 0; }
+.map-empty { display: grid; flex: 1; place-items: center; }
+.map-caption { margin: 0; padding: 0 2px; color: var(--text-muted); font-size: 11px; }
+@media (min-width: 761px) {
+  .opt-map-panel { min-height: max(540px, calc(100svh - 112px)); }
+}
 </style>

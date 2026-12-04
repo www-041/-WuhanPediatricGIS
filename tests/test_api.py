@@ -76,6 +76,7 @@ def test_facility_detail_and_missing_id(copy_fixture, tmp_path):
     result = client.get("/api/facilities/H001?mode=synthetic_demo").json()
     assert result["facility_id"] == "H001"
     assert result["data_label"] == "SYNTHETIC_TEST_ONLY"
+    assert isinstance(result["lon"], (int, float)) and isinstance(result["lat"], (int, float))
     missing = client.get("/api/facilities/NOPE?mode=synthetic_demo")
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "FACILITY_NOT_FOUND"
@@ -90,6 +91,8 @@ def test_facility_and_population_geojson(copy_fixture, tmp_path):
     assert len(population["features"]) == 5
     assert facilities["data_label"] == population["data_label"] == "SYNTHETIC_TEST_ONLY"
     assert facilities["features"][0]["geometry"]["type"] == "Point"
+    first = facilities["features"][0]
+    assert [first["properties"]["lon"], first["properties"]["lat"]] == first["geometry"]["coordinates"]
 
 
 def test_synthetic_line_and_polygon_geojson_layers(copy_fixture, tmp_path):

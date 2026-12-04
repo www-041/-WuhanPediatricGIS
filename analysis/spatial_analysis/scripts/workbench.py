@@ -188,6 +188,11 @@ def create_server(port, workspace):
                         return self.send(workspace.reference.status())
                     if path.startswith('/api/reference/layers/'):
                         return self.send(workspace.reference.layer(path.removeprefix('/api/reference/layers/')))
+                    if path.startswith('/api/reference/figures/'):
+                        figure = workspace.reference.figure(path.removeprefix('/api/reference/figures/'))
+                        if figure is None:
+                            return self.send({'error': '未找到参考图件'}, 404)
+                        return self.send(figure, mime='image/png')
                     if path == '/api/reference/facilities':
                         query = parse_qs(urlparse(self.path).query)
                         return self.send(workspace.reference.facilities(**{key:query.get(key,[default])[0] for key,default in [('q',''),('district',''),('time','14:00')]}))

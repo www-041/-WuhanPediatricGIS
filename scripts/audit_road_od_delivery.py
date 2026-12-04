@@ -49,8 +49,8 @@ def json_file(path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
 
 
-def csv_rows(path):
-    with path.open(encoding="utf-8-sig", newline="") as stream:
+def csv_rows(path, encoding="utf-8-sig"):
+    with path.open(encoding=encoding, newline="") as stream:
         return list(csv.DictReader(stream))
 
 
@@ -95,7 +95,7 @@ def checked_geometry(shp):
             yield geometry, item.record.as_dict()
 
 
-def audit(bundle, output, legacy_population=None):
+def audit(bundle, output, legacy_population=None, population_reference=None):
     metadata_path = find(bundle, "network_metadata.json")
     metadata = json.loads(metadata_path.read_text(encoding="utf-8-sig"))
     version = metadata["network_version"]
@@ -103,6 +103,14 @@ def audit(bundle, output, legacy_population=None):
     paths = {role: find(bundle, name) for role, name in LAYER_NAMES.items()}
     hospital_csv = find(bundle, "facilities_4547_v20261202.csv")
     by_hospital = unique_records(csv_rows(hospital_csv), "MID")
+    service_paths = list(bundle.rglob("hospitals.csv"))
+    if len(service_paths) > 1:
+        raise ValueError("Multiple hospital service tables")
+    services = unique_records(csv_rows(service_paths[0]), "facility_id") if service_paths else None
+    if services is not None and services.keys() != by_hospital.keys():
+        raise ValueError("Hospital service table and geometry ID sets differ")
+    source_population = (unique_records(csv_rows(population_reference), "grid_id")
+                         if population_reference else None)
     output.mkdir(parents=True, exist_ok=False)
     to_wgs = Transformer.from_crs(4547, 4326, always_xy=True).transform
     tables: dict[str, list[dict[str, Any]]] = {"population_points": [], "facilities": []}
@@ -125,7 +133,17 @@ def audit(bundle, output, legacy_population=None):
                     raise ValueError("Population point geometry and attributes differ")
                 if not math.isfinite(row["POP_0_14"]) or row["POP_0_14"] < 0:
                     raise ValueError("Invalid population weight")
-                props = {"grid_id": row["GRID_ID"], "pop_0_14": row["POP_0_14"],
+                population = row["POP_0_14"]
+                if source_population is not None:
+                    source = source_population[row["GRID_ID"]]
+                    if math.hypot(geometry.x - float(source["x_4547"]),
+                                  geometry.y - float(source["y_4547"])) > .001:
+                        raise ValueError(f"Official population point differs: {row['GRID_ID']}")
+                    population = float(source["pop_0_14"])
+                    # C's DBF stores two decimals. Preserve B's precision in the model.
+                    if not math.isclose(float(row["POP_0_14"]), round(population, 2), rel_tol=0, abs_tol=1e-9):
+                        raise ValueError(f"Rounded road and official population weights differ: {row['GRID_ID']}")
+                props = {"grid_id": row["GRID_ID"], "pop_0_14": population,
                          "point_type": row["PT_TYPE"], "district": row["DISTRICT"]}
                 tables[role].append({**props, "lon": web.x, "lat": web.y, "x_4547": geometry.x, "y_4547": geometry.y})
             elif role == "facilities":
@@ -134,11 +152,16 @@ def audit(bundle, output, legacy_population=None):
                     raise ValueError("Expected a hospital point")
                 if math.hypot(geometry.x-float(record["X_4547"]), geometry.y-float(record["Y_4547"])) > .01:
                     raise ValueError(f"Hospital SHP/CSV projected point differs: {row['MID']}")
-                if any(str(row[key]).strip() != record[key].strip() for key in ("OPEN14", "OPEN21", "ELIG", "AGE_STAT")):
+                if services is None and any(str(row[key]).strip() != record[key].strip() for key in ("OPEN14", "OPEN21", "ELIG", "AGE_STAT")):
                     raise ValueError(f"Hospital SHP/CSV attributes differ: {row['MID']}")
                 props = {"facility_id": row["MID"], "name": row["NAME"], "district": row["DIST"],
                          "out14": record["OPEN14"], "out21": record["OPEN21"], "eligible_extension": record["ELIG"],
                          "age_status": record["AGE_STAT"]}
+                if services is not None:
+                    service = services[row["MID"]]
+                    if max(abs(web.x - float(service["lon"])), abs(web.y - float(service["lat"]))) > 1e-7:
+                        raise ValueError(f"Hospital service table point differs: {row['MID']}")
+                    props.update({key: service[key] for key in ("out14", "out21", "eligible_extension", "age_status")})
                 if any(props[key] not in {"0", "1"} for key in ("out14", "out21", "eligible_extension")):
                     raise ValueError("Expected explicit binary service and eligibility flags")
                 tables[role].append({**props, "lon": web.x, "lat": web.y, "x_4547": geometry.x, "y_4547": geometry.y})
@@ -165,6 +188,8 @@ def audit(bundle, output, legacy_population=None):
         register(layer_role, path, len(features))
 
     grids = unique_records(tables["population_points"], "grid_id")
+    if source_population is not None and grids.keys() != source_population.keys():
+        raise ValueError("Official population and OD point ID sets differ")
     facilities = unique_records(tables["facilities"], "facility_id")
     if set(facilities) != set(by_hospital):
         raise ValueError("Hospital SHP/CSV ID sets differ")
@@ -192,7 +217,25 @@ def audit(bundle, output, legacy_population=None):
     if {r["entity_id"] for r in snaps if r["entity_type"] == "facility"} != set(facilities):
         raise ValueError("Facility snap ID set differs from delivery")
 
-    samples = csv_rows(find(bundle, "od_pairs_15.csv"))
+    v2_files = list(bundle.rglob("od_pairs_15_v2_142点.csv"))
+    if len(v2_files) > 1:
+        raise ValueError("Multiple same-version route samples")
+    if v2_files:
+        samples = csv_rows(v2_files[0], encoding="gbk")
+        pairs = {(row["grid_id"], row["facility_id"]): row for row in od}
+        unique_records(samples, "pair_id")
+        for sample in samples:
+            pair = pairs[(sample["起点"], sample["终点"])]
+            sample_distance = sample["交付矩阵m_弧段"].strip()
+            if (sample_distance and (pair["route_status"] != "reachable"
+                                     or float(sample_distance) != float(pair["distance_m"]))) or (
+                not sample_distance and pair["route_status"] != "unreachable"
+            ):
+                raise ValueError(f"Route sample differs from the delivered OD matrix: {sample['pair_id']}")
+        if len(samples) != 15:
+            raise ValueError("Expected 15 same-version route checks")
+    else:
+        samples = csv_rows(find(bundle, "od_pairs_15.csv"))
     old_sample_match = None
     if legacy_population:
         legacy = unique_records(csv_rows(legacy_population), "grid_id")
@@ -234,7 +277,8 @@ def audit(bundle, output, legacy_population=None):
                           "dataset_version": version, "data_label": LABEL}
                          for key, title, note in (
                              ("07", "机动车道路网络", "待与 B01 外扩区交叉验收"),
-                             ("08", "路径示例", "旧抽检口径，待补新版弧段挂点路线和配套路径线"),
+                             ("08", "路径示例", "同版 142 点抽检，正式路线仍待复核"
+                              if v2_files else "旧抽检口径，待补新版弧段挂点路线和配套路径线"),
                          )]}
     json_file(output / "manifest.json", manifest)
     return {"counts": counts, **stats, "route_status_counts": validation["route_status_counts"],
@@ -247,8 +291,10 @@ def main():
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--legacy-population", type=Path, help="Evidence comparison only; never used as matrix input")
+    parser.add_argument("--population-reference", type=Path, help="Same-version authoritative demand point table")
     args = parser.parse_args()
-    print(json.dumps(audit(args.bundle, args.out, args.legacy_population), ensure_ascii=True, indent=2))
+    print(json.dumps(audit(args.bundle, args.out, args.legacy_population, args.population_reference),
+                     ensure_ascii=True, indent=2))
 
 
 if __name__ == "__main__":

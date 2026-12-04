@@ -10,6 +10,7 @@ import { createReferenceBasemap } from './referenceBasemap'
 import VectorSource from 'ol/source/Vector'
 import { Fill, Stroke, Style, Circle as CircleStyle } from 'ol/style'
 import { boundingExtent } from 'ol/extent'
+import { fromLonLat } from 'ol/proj'
 import type { Facility, GeoJsonFeature, ScenarioTime } from '../types/api'
 
 const props = defineProps<{
@@ -71,7 +72,7 @@ function resizeAndFit() {
   }
   for (const f of props.selectedFacilities) if (f.lon != null && f.lat != null) coords.push([f.lon, f.lat])
   if (!coords.length) return
-  sharedView.fit(boundingExtent(coords.map(c => [c[0], c[1]])), { size: [Math.min(...sizes.map(s => s![0]!)), Math.min(...sizes.map(s => s![1]!))], padding: [28, 28, 28, 28], maxZoom: 14 })
+  sharedView.fit(boundingExtent(coords.map(coord => fromLonLat(coord))), { size: [Math.min(...sizes.map(s => s![0]!)), Math.min(...sizes.map(s => s![1]!))], padding: [28, 28, 28, 28], maxZoom: 14 })
   fitted = true
 }
 
@@ -89,7 +90,7 @@ async function rebuild() {
     if (panel.key === 'optimized' && props.selectedFacilities.length) {
       const selected = props.selectedFacilities
         .filter(f => f.lon != null && f.lat != null)
-        .map(f => new Feature({ geometry: new Point([f.lon, f.lat]), facility_id: f.facility_id, name: f.name }))
+        .map(f => new Feature({ geometry: new Point(fromLonLat([f.lon, f.lat])), facility_id: f.facility_id, name: f.name }))
       overlays.push(new VectorLayer({
         source: new VectorSource({ features: selected }),
         style: new Style({ image: new CircleStyle({ radius: 7, fill: new Fill({ color: orange }), stroke: new Stroke({ color: '#fff', width: 2 }) }) }),
@@ -113,29 +114,35 @@ onBeforeUnmount(dispose)
 </script>
 
 <template>
-  <div class="optimization-maps">
-    <figure v-for="panel in panels" :key="panel.key">
-      <figcaption>{{ panel.title }}</figcaption>
-      <div :ref="el => { targets[panel.key] = el as HTMLDivElement | null }" class="optimization-map" role="application" :aria-label="panel.title" />
-    </figure>
-  </div>
-  <div class="optimization-legend">
-    <span><i style="background:#1b9b84" />原有覆盖</span>
-    <span><i style="background:#e69a29" />新增覆盖</span>
-    <span><i style="background:#c36c75" />仍未覆盖</span>
-    <span><i style="background:#adbac8" />未知</span>
-    <span class="legend-facility"><i style="background:#e69a29; border-radius:50%" />模拟推荐机构</span>
+  <div class="optimization-map-content">
+    <div class="optimization-maps">
+      <figure v-for="panel in panels" :key="panel.key">
+        <figcaption>{{ panel.title }}</figcaption>
+        <div :ref="el => { targets[panel.key] = el as HTMLDivElement | null }" class="optimization-map" role="application" :aria-label="panel.title" />
+      </figure>
+    </div>
+    <div class="optimization-legend">
+      <span><i style="background:#1b9b84" />原有覆盖</span>
+      <span><i style="background:#e69a29" />新增覆盖</span>
+      <span><i style="background:#c36c75" />仍未覆盖</span>
+      <span><i style="background:#adbac8" />未知</span>
+      <span class="legend-facility"><i style="background:#e69a29; border-radius:50%" />模拟推荐机构</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.optimization-maps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-figure { margin: 0; min-width: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: var(--surface-soft); }
+.optimization-map-content { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
+.optimization-maps { display: grid; flex: 1 0 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+figure { display: flex; flex-direction: column; margin: 0; min-width: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: var(--surface-soft); }
 figcaption { padding: 10px 12px; border-bottom: 1px solid var(--divider); color: var(--heading); font-size: 12px; font-weight: 600; background: var(--card); }
-.optimization-map { width: 100%; height: 340px; }
-.optimization-legend { display: flex; flex-wrap: wrap; gap: 12px 16px; margin-top: 12px; color: var(--text-muted); font-size: 11px; }
+.optimization-map { flex: 1; min-height: clamp(420px, 55svh, 800px); }
+.optimization-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--text-muted); font-size: 11px; }
 .optimization-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .optimization-legend i { width: 11px; height: 11px; border-radius: 3px; }
 .legend-facility i { width: 9px; height: 9px; }
-@media (max-width: 760px) { .optimization-maps { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .optimization-maps { grid-template-columns: minmax(0, 1fr); }
+  .optimization-map { min-height: clamp(290px, 49svh, 460px); }
+}
 </style>

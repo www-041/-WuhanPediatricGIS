@@ -189,7 +189,8 @@ def render_maps(result,out):
     palette={'covered':'#77a88d','uncovered':'#d5a08b','unknown':'#dac889','baseline':'#77a88d','gained':'#7ca9bd','still_uncovered':'#d5a08b','pending_input':'#d8ddd2'}
     names={'covered':'已覆盖','uncovered':'未覆盖','unknown':'未知','baseline':'原有覆盖','gained':'新增覆盖','still_uncovered':'仍未覆盖','pending_input':'结果未接入'}
     watermark={'synthetic':'合成测试 · 非武汉分析结论','review':'待验收结果 · 核查用图','formal':'正式数据结果关联图'}[result['mode']]
-    if result['label']=='REAL_SOURCE_SCENARIO':watermark='真实数据试算 · 已知时段机构子集 · 最近道路接入假设'
+    if result['label'] == 'REAL_SOURCE_SCENARIO':
+        watermark = '真实数据试算 · 路网净距离 · 待验收'
     def panel(ax,column,title,show_selected=False):
         for row in result['rows']:
             geom=geoms[row['grid_id']];polygons=[geom] if geom.geom_type=='Polygon' else list(geom.geoms)

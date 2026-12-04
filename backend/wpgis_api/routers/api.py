@@ -71,6 +71,29 @@ def _feature(geometry: dict, properties: dict, data_label: str) -> dict:
     return {"type": "Feature", "geometry": geometry, "properties": props}
 
 
+def _population_geometries(dataset) -> tuple[dict, str]:
+    points = {str(row.grid_id): {"type": "Point", "coordinates": [float(row.lon), float(row.lat)]}
+              for row in dataset.population.itertuples(index=False)}
+    relative = (dataset.metadata.get("geojson_layers") or {}).get("population_grid")
+    if not relative:
+        return points, "population_points"
+    path = DatasetService._safe_path(dataset.data_dir, relative)
+    try:
+        layer = json.loads(path.read_text(encoding="utf-8-sig"))
+        polygons = {}
+        for feature in layer["features"]:
+            grid_id = feature["properties"]["grid_id"]
+            geometry = feature["geometry"]
+            if grid_id in polygons or geometry["type"] not in {"Polygon", "MultiPolygon"} or not geometry["coordinates"]:
+                raise ValueError
+            polygons[grid_id] = geometry
+        if layer["type"] != "FeatureCollection" or polygons.keys() != points.keys():
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ApiError(422, "INVALID_GRID_LAYER", "网格面须按唯一 grid_id 与人口表一一对应。") from exc
+    return polygons, "population_grid"
+
+
 def _facility_record(row, data_label: str, scenario_time: str | None = None) -> dict:
     field = "out14" if scenario_time == "14:00" else "out21" if scenario_time == "21:00" else None
     opening = str(getattr(row, field, "")).strip() if field else ""
@@ -79,8 +102,8 @@ def _facility_record(row, data_label: str, scenario_time: str | None = None) -> 
         "name": str(row.name),
         "district": str(getattr(row, "district", "")) or None,
         "address": getattr(row, "address", None) or None,
-        "lon": _as_value(getattr(row, "lon", None)),
-        "lat": _as_value(getattr(row, "lat", None)),
+        "lon": float(row.lon),
+        "lat": float(row.lat),
         "out14": _as_value(getattr(row, "out14", None)),
         "out21": _as_value(getattr(row, "out21", None)),
         "service_type": "outpatient_pediatrics",
@@ -192,6 +215,7 @@ def facility_layer(request: Request, mode: Mode = "real_validated"):
 @router.get("/layers/population")
 def population_layer(request: Request, mode: Mode = "real_validated"):
     dataset, _ = _service(request).load(mode)
+    geometry, geometry_kind = _population_geometries(dataset)
     features = []
     for row in dataset.population.itertuples(index=False):
         properties = {
@@ -199,8 +223,8 @@ def population_layer(request: Request, mode: Mode = "real_validated"):
             "pop_0_14": float(row.pop_0_14),
             "district": getattr(row, "district", None),
         }
-        features.append(_feature({"type": "Point", "coordinates": [float(row.lon), float(row.lat)]}, properties, dataset.data_label))
-    return _collection(mode, dataset, features)
+        features.append(_feature(geometry[str(row.grid_id)], properties, dataset.data_label))
+    return {**_collection(mode, dataset, features), "geometry_source": geometry_kind}
 
 
 @router.get("/layers/coverage")
@@ -217,13 +241,9 @@ def coverage_layer(
         result = calculate_coverage(dataset, time, day_type, service, threshold_m)
     except ValueError as exc:
         raise ApiError(422, "ANALYSIS_INVALID", str(exc)) from exc
-    coordinates = dataset.population.set_index("grid_id")[["lon", "lat"]]
-    features = []
-    for row in result.by_grid.itertuples(index=False):
-        point = coordinates.loc[str(row.grid_id)]
-        properties = {key: _as_value(value) for key, value in row._asdict().items()}
-        features.append(_feature({"type": "Point", "coordinates": [float(point.lon), float(point.lat)]}, properties, dataset.data_label))
-    return _collection(mode, dataset, features)
+    geometry, geometry_kind = _population_geometries(dataset)
+    features = [_feature(geometry[row["grid_id"]], row, dataset.data_label) for row in _records(result.by_grid)]
+    return {**_collection(mode, dataset, features), "geometry_source": geometry_kind}
 
 
 @router.get("/layers/roads")
@@ -371,26 +391,7 @@ def optimization_layer(payload: OptimizationRequest, request: Request):
         raise ApiError(422, "OPTIMIZATION_INVALID", str(exc)) from exc
     except RuntimeError as exc:
         raise ApiError(503, "MODEL_SOLVER_ERROR", str(exc)) from exc
-    geometry = {r.grid_id: {"type": "Point", "coordinates": [float(r.lon), float(r.lat)]}
-                for r in dataset.population.itertuples(index=False)}
-    geometry_kind = "population_points"
-    if (dataset.metadata.get("geojson_layers") or {}).get("population_grid"):
-        relative = dataset.metadata["geojson_layers"]["population_grid"]
-        path = DatasetService._safe_path(dataset.data_dir, relative)
-        try:
-            layer = json.loads(path.read_text(encoding="utf-8-sig"))
-            polygons = {}
-            for feature in layer["features"]:
-                gid = feature["properties"]["grid_id"]
-                shape = feature["geometry"]
-                if gid in polygons or shape["type"] not in {"Polygon", "MultiPolygon"} or not shape["coordinates"]:
-                    raise ValueError
-                polygons[gid] = shape
-            if layer["type"] != "FeatureCollection" or polygons.keys() != geometry.keys():
-                raise ValueError
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            raise ApiError(422, "INVALID_GRID_LAYER", "网格面须按唯一 grid_id 与人口表一一对应。") from exc
-        geometry, geometry_kind = polygons, "population_grid"
+    geometry, geometry_kind = _population_geometries(dataset)
     features = [_feature(geometry[row["grid_id"]], row, dataset.data_label) for row in _records(plan.by_grid)]
     return {**_collection(payload.mode, dataset, features), "geometry_source": geometry_kind,
             "parameters": payload.model_dump(), "selected_facility_ids": plan.selected_facility_ids}

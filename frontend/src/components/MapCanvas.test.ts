@@ -5,6 +5,7 @@ import VectorTileSource from 'ol/source/VectorTile.js'
 import MapCanvas from './MapCanvas.vue'
 import { api } from '../api/client'
 import { referenceApi } from '../api/reference'
+import type { Facility } from '../types/api'
 
 const maps = vi.hoisted(() => [] as any[])
 vi.mock('ol/Map.js', () => ({ default: class {
@@ -80,6 +81,30 @@ describe('reference map and analysis readiness', () => {
     await wrapper.setProps({ active: true }); await flushPromises()
     expect(maps[0].updateSize).toHaveBeenCalledOnce()
     expect(maps[0].view.fit).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+  it('centers and highlights the selected facility when an older API sends coordinate strings', async () => {
+    const wrapper = mount(MapCanvas, { props: { ...props, dataReady: true } })
+    await flushPromises()
+    const map = maps[0]
+    const animate = vi.spyOn(map.view, 'animate').mockImplementation(() => {})
+    const facility = {
+      facility_id: 'WH001', name: '武汉儿童医院', lon: '114.282639', lat: '30.606028', is_synthetic: false,
+    } as unknown as Facility
+
+    await wrapper.setProps({ focusedFacility: facility })
+    const animation = animate.mock.calls[0]?.[0] as { center: number[]; zoom: number }
+    const [lon, lat] = toLonLat(animation.center)
+    expect(lon).toBeCloseTo(114.282639, 6)
+    expect(lat).toBeCloseTo(30.606028, 6)
+    expect(animation.zoom).toBe(16)
+    const highlight = map.layers.at(-1).getSource().getFeatures()[0]
+    expect(highlight.get('facility_id')).toBe('WH001')
+    expect(highlight.getGeometry().getCoordinates()).toEqual(animation.center)
+
+    await wrapper.setProps({ focusedFacility: { ...facility, lon: '' } as unknown as Facility })
+    expect(animate).toHaveBeenCalledTimes(1)
+    expect(map.layers.some((layer: any) => layer.getZIndex() === 30)).toBe(false)
     wrapper.unmount()
   })
 })

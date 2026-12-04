@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { referenceApi } from '../api/reference'
 import type { ReferenceStatus } from '../api/reference'
 import StatusBadge from '../components/ui/StatusBadge.vue'
 
@@ -43,6 +44,11 @@ type CategoryKey = (typeof categories)[number]['key']
 
 const reference = computed(() => props.reference?.state === 'ready'
   && props.reference.data_label === 'REAL_REFERENCE_ONLY' ? props.reference : null)
+const deliveredFigures = computed(() => new Map(
+  (reference.value?.maps ?? [])
+    .filter(figure => figure.dataset_version === reference.value?.dataset_version)
+    .map(figure => [figure.map_id, { ...figure, url: referenceApi.figureUrl(figure.map_id) }])
+))
 
 function description(figure: Figure) {
   const stats = reference.value?.facility_statistics
@@ -55,6 +61,7 @@ function description(figure: Figure) {
 
 const activeCategory = ref<CategoryKey>('all')
 const preview = ref<Figure | null>(null)
+const previewAsset = computed(() => preview.value && deliveredFigures.value.get(preview.value.id))
 
 const filtered = computed(() =>
   activeCategory.value === 'all' ? figures : figures.filter(f => f.category === activeCategory.value),
@@ -66,7 +73,7 @@ const filtered = computed(() =>
     <section class="gallery-hero">
       <p class="hero-kicker">Research Gallery</p>
       <h1>研究成果</h1>
-      <p class="hero-desc">专题图目录按医疗资源、儿童人口、道路网络与综合空间分析分类。正式图件将在交付验收后接入。</p>
+      <p class="hero-desc">浏览医疗资源、儿童人口、道路网络与综合空间分析专题图。</p>
       <div class="gallery-filter" role="tablist" aria-label="成果分类筛选">
         <button
           v-for="cat in categories" :key="cat.key" type="button" role="tab"
@@ -75,7 +82,7 @@ const filtered = computed(() =>
           @click="activeCategory = cat.key"
         >{{ cat.label }}</button>
       </div>
-      <p class="gallery-count">共 <strong>{{ filtered.length }}</strong> 个图件条目 · 正式图件待接入</p>
+      <p class="gallery-count">共 <strong>{{ filtered.length }}</strong> 个图件条目 · {{ filtered.filter(figure => deliveredFigures.has(figure.id)).length }} 张可预览</p>
       <p v-if="reference?.dataset_version" class="gallery-count">参考数据版本 {{ reference.dataset_version }}</p>
     </section>
 
@@ -86,7 +93,8 @@ const filtered = computed(() =>
       >
         <button class="figure-thumb" type="button" @click="preview = figure" :aria-label="`预览图${figure.id} ${figure.title}`">
           <span class="thumb-watermark">图 {{ figure.id }}</span>
-          <span class="thumb-placeholder">
+          <img v-if="deliveredFigures.has(figure.id)" class="figure-image" :src="deliveredFigures.get(figure.id)?.url" :alt="figure.title" loading="lazy" />
+          <span v-else class="thumb-placeholder">
             <i>▦</i>
             <em>图件待接入</em>
           </span>
@@ -94,18 +102,19 @@ const filtered = computed(() =>
         <div class="figure-body">
           <div class="figure-heading">
             <span class="figure-badge">{{ figure.categoryLabel }}</span>
-            <StatusBadge variant="pending" label="待接入" />
+            <StatusBadge variant="pending" :label="deliveredFigures.has(figure.id) ? '参考图件 · 待验收' : '待接入'" />
           </div>
           <h3 class="figure-title">{{ figure.id }} · {{ figure.title }}</h3>
           <p class="figure-desc">{{ description(figure) }}</p>
           <dl class="figure-meta">
-            <div><dt>数据来源</dt><dd>{{ figure.source }}</dd></div>
+            <div><dt>数据来源</dt><dd>{{ deliveredFigures.get(figure.id)?.source ?? figure.source }}</dd></div>
             <div><dt>制图方法</dt><dd>{{ figure.method }}</dd></div>
-            <div><dt>负责人</dt><dd>{{ figure.owner }}</dd></div>
+            <div><dt>负责人</dt><dd>{{ deliveredFigures.get(figure.id)?.owner ?? figure.owner }}</dd></div>
           </dl>
           <div class="figure-actions">
             <button class="btn btn-secondary btn-sm" type="button" @click="preview = figure">查看大图</button>
-            <button class="btn btn-ghost btn-sm" type="button" disabled title="PNG 尚未交付">PNG 下载</button>
+            <a v-if="deliveredFigures.has(figure.id)" class="btn btn-ghost btn-sm" :href="deliveredFigures.get(figure.id)?.url" :download="`图${figure.id}_${figure.title}.png`">PNG 下载</a>
+            <button v-else class="btn btn-ghost btn-sm" type="button" disabled title="PNG 尚未交付">PNG 下载</button>
             <button class="btn btn-ghost btn-sm" type="button" disabled title="PDF 尚未交付">PDF 下载</button>
           </div>
         </div>
@@ -123,13 +132,16 @@ const filtered = computed(() =>
           <button class="preview-close" type="button" aria-label="关闭预览" @click="preview = null">×</button>
         </header>
         <div class="preview-stage">
-          <span class="thumb-placeholder"><i>▦</i><em>图件待接入 · 项目组正式专题图交付后在此预览</em></span>
+          <img v-if="previewAsset" class="figure-image" :src="previewAsset.url" :alt="preview.title" />
+          <span v-else class="thumb-placeholder"><i>▦</i><em>图件待接入</em></span>
         </div>
         <footer class="preview-foot">
           <p>{{ description(preview) }}</p>
-          <p class="preview-meta">来源：{{ preview.source }} · 方法：{{ preview.method }} · 负责人：{{ preview.owner }}</p>
+          <p v-if="previewAsset?.notes">{{ previewAsset.notes }}</p>
+          <p class="preview-meta">{{ previewAsset?.source ?? preview.source }} · {{ preview.method }} · {{ previewAsset?.owner ?? preview.owner }}</p>
           <div class="figure-actions">
-            <button class="btn btn-secondary btn-sm" type="button" disabled>下载 PNG</button>
+            <a v-if="previewAsset" class="btn btn-secondary btn-sm" :href="previewAsset.url" :download="`图${preview.id}_${preview.title}.png`">下载 PNG</a>
+            <button v-else class="btn btn-secondary btn-sm" type="button" disabled>下载 PNG</button>
             <button class="btn btn-secondary btn-sm" type="button" disabled>下载 PDF</button>
           </div>
         </footer>
@@ -154,6 +166,7 @@ const filtered = computed(() =>
 .figure-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-md); }
 .figure-thumb { position: relative; display: block; width: 100%; height: 220px; padding: 0; border: 0; cursor: pointer; background: var(--surface-soft); }
 .figure-card.featured .figure-thumb { height: 280px; }
+.figure-image { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .thumb-watermark { position: absolute; z-index: 2; top: 12px; left: 12px; padding: 4px 9px; border-radius: 7px; color: #fff; background: var(--action); font-size: 10px; font-weight: 700; letter-spacing: .04em; }
 .thumb-placeholder { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--text-muted); }
 .thumb-placeholder i { font-size: 34px; font-style: normal; }
@@ -169,9 +182,10 @@ const filtered = computed(() =>
 .figure-meta dt { flex: 0 0 56px; color: var(--text-muted); }
 .figure-meta dd { margin: 0; color: var(--text); }
 .figure-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 12px; }
+.figure-actions a { text-decoration: none; }
 
 .preview-overlay { position: fixed; inset: 0; z-index: 100; display: grid; padding: 30px; place-items: center; background: rgba(39, 36, 31, .55); backdrop-filter: blur(4px); }
-.preview-dialog { width: min(920px, 100%); max-height: 90vh; overflow: auto; border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-lg); }
+.preview-dialog { width: min(920px, 100%); min-width: 0; max-height: 90vh; overflow: auto; border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-lg); }
 .preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px; border-bottom: 1px solid var(--divider); }
 .preview-head h2 { margin: 8px 0 0; color: var(--heading); font-size: 19px; }
 .preview-close { border: 0; color: var(--text-muted); background: transparent; font-size: 26px; line-height: 1; cursor: pointer; }

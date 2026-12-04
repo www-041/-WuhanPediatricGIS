@@ -59,7 +59,8 @@ const analysisTabs = [
 ] as const
 
 const isReady = computed(() => status.value.mode === mode.value && status.value.state === 'ready')
-const referenceReady = computed(() => mode.value === 'real_validated' && reference.value?.state === 'ready')
+const referenceReady = computed(() => mode.value === 'real_validated' && reference.value?.state === 'ready'
+  && (!isReady.value || reference.value.dataset_version === status.value.dataset_version))
 const useReference = computed(() => referenceReady.value && !isReady.value)
 const canBrowse = computed(() => isReady.value || referenceReady.value)
 const matches = computed(() => matchFacilities(catalog.value, searchText.value, districtText.value))
@@ -156,16 +157,20 @@ async function loadPageData() {
 
 async function loadFacilities() {
   const request = ++searchRequest, requestedMode = mode.value
+  const scenarioTime = time.value
   if (!canBrowse.value) {
     facilities.value = []
     return
   }
   try {
     const result = useReference.value
-      ? await referenceApi.facilities({ q: '', district: '', time: time.value })
-      : await api.getFacilities({ mode: requestedMode, time: time.value })
+      ? await referenceApi.facilities({ q: '', district: '', time: scenarioTime })
+      : await api.getFacilities({ mode: requestedMode, time: requestedMode === 'synthetic_demo' ? scenarioTime : undefined })
     if (request === searchRequest && requestedMode === mode.value) {
-      catalog.value = result.items
+      catalog.value = useReference.value || requestedMode === 'synthetic_demo' ? result.items : result.items.map(facility => {
+        const opening = scenarioTime === '14:00' ? facility.out14 : facility.out21
+        return { ...facility, currently_available: opening === '1' ? true : opening === '0' ? false : null }
+      })
       facilities.value = matches.value
       facilityMessage.value = ''
     }
@@ -328,7 +333,7 @@ onMounted(() => void loadPageData())
     <div class="app-main">
       <TopBar
         :title="pageMeta.title" :breadcrumb="pageMeta.crumb" :mode="mode" :state="status.state"
-        :data-label="status.data_label" :version="metaVersion" :status-busy="statusBusy"
+        :data-label="status.data_label" :version="status.dataset_version ?? undefined" :status-busy="statusBusy"
         :reference-version="referenceReady ? reference?.dataset_version : undefined"
         @update:mode="onModeChange"
       />
@@ -476,6 +481,8 @@ onMounted(() => void loadPageData())
               </div>
               <MapCanvas
                 :mode="mode" :data-ready="isReady" :reference-ready="referenceReady" :time="mapTime" :threshold="threshold" :active="analysisView === 'browse'"
+                :reference-research-zone="referenceReady && Boolean(reference?.counts.research_zone)" :reference-demand-points="referenceReady && Boolean(reference?.counts.population_points_layer)"
+                :reference-road-access="referenceReady && Boolean(reference?.counts.access_points && reference?.counts.access_lines)"
                 :coverage-active="Boolean(coverage || optimization)" :selected-facility-ids="selectedIds"
                 :focused-facility="focusedFacility" @facility-selected="selectFacility" @grid-selected="handleGridSelected"
               />
@@ -501,7 +508,9 @@ onMounted(() => void loadPageData())
           </div>
 
           <div v-show="analysisView !== 'browse'" class="spatial-full">
-            <SpatialAnalysis :mode="mode" :view="analysisView === 'browse' ? 'daynight' : analysisView" @request-demo="mode = 'synthetic_demo'" @real-loaded="realAnalysisReady = true" />
+            <SpatialAnalysis :mode="mode" :view="analysisView === 'browse' ? 'daynight' : analysisView"
+              :reference="referenceReady ? reference : null"
+              @request-demo="mode = 'synthetic_demo'" @real-loaded="realAnalysisReady = true" />
           </div>
         </template>
 

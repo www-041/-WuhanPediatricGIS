@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 LAYER_NAMES = {'facilities','population','roads','study_area'}
+OPTIONAL_LAYER_NAMES = {'research_zone', 'population_points_layer', 'access_points', 'access_lines'}
 LABEL = 'REAL_REFERENCE_ONLY'
 
 class ReferenceLayers:
@@ -21,11 +22,26 @@ class ReferenceLayers:
         return data
 
     def layer(self, name):
-        if name not in LAYER_NAMES:
+        if name not in LAYER_NAMES | OPTIONAL_LAYER_NAMES:
             raise ValueError('不存在该参考图层')
-        if self.status()['state']!='ready':
+        status = self.status()
+        if status['state'] != 'ready':
             raise ValueError('真实参考图层尚未接入')
+        if name in OPTIONAL_LAYER_NAMES and name not in status.get('files', {}):
+            raise ValueError('该参考图层尚未接入')
         return (self.root/(name+'.geojson')).read_bytes()
+
+    def figure(self, map_id):
+        status = self.status()
+        for item in status.get('maps', []):
+            if item.get('map_id') != map_id or item.get('dataset_version') != status.get('dataset_version'):
+                continue
+            asset = status.get('files', {}).get(item.get('figure_role'), {})
+            root = self.root.resolve()
+            path = (root / asset.get('file', '')).resolve()
+            if path.is_relative_to(root) and path.suffix.lower() == '.png' and path.is_file():
+                return path.read_bytes()
+        return None
 
     def facilities(self, q='', district='', time='14:00'):
         if time not in {'14:00','21:00'}:

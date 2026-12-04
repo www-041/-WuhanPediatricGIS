@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { DataMode } from '../types/api'
+import type { ReferenceStatus } from '../api/reference'
 import { geometryPath, matchesMode, projection, spatialApi, statusColors, statusNames } from '../api/spatialAnalysis'
 import type { AnalysisView, SpatialResult } from '../api/spatialAnalysis'
 import AnalysisMaps from './AnalysisMaps.vue'
 import ScenarioCharts from './charts/ScenarioCharts.vue'
 
-const props = defineProps<{ mode: DataMode; view: AnalysisView }>()
+const props = defineProps<{ mode: DataMode; view: AnalysisView; reference?: ReferenceStatus | null }>()
 const emit = defineEmits<{ requestDemo: []; realLoaded: [] }>()
 const data = ref<SpatialResult | null>(null)
 const busy = ref(false)
@@ -143,14 +144,22 @@ async function exportResults() {
         </form>
         <template v-if="data">
           <div v-if="data.mode === 'synthetic'" class="result-synthetic-label">SYNTHETIC_TEST_ONLY · 合成网格，不对应武汉实际位置</div>
-          <div v-else-if="data.scenario_scope" class="source-scenario-label"><strong>真实数据试算</strong><span>源道路网络 · {{ data.scenario_scope.included_facility_count }}家时段明确机构 · {{ data.grids.length }}个人口网格</span><small>另{{ data.scenario_scope.excluded_facility_count }}家时段待核验机构未纳入。采用最近道路接入假设，不含两端接入段；结果待核验。</small></div>
+          <div v-else-if="data.scenario_scope" class="source-scenario-label">
+            <strong>真实数据试算</strong>
+            <span>源道路网络 · {{ data.scenario_scope.included_facility_count }}家时段明确机构 · {{ data.grids.length }}个人口网格</span>
+            <small>
+              <template v-if="data.scenario_scope.excluded_facility_count">另有 {{ data.scenario_scope.excluded_facility_count }} 家机构因时段待核验未纳入。</template>
+              按路网净距离计算，不含两端接入段。结果待验收。
+            </small>
+          </div>
           <div class="spatial-controls">
             <label>距离阈值<select aria-label="综合分析距离阈值" :value="data.threshold_m" :disabled="busy" @change="selectScenario($event, 'threshold')"><option v-for="option in data.options" :key="option.threshold_m" :value="option.threshold_m">{{ option.threshold_m / 1000 }} km</option></select></label>
             <label v-if="view === 'optimization'">优化情景<select aria-label="综合分析K值" :value="data.k ?? 'none'" :disabled="busy" @change="selectScenario($event, 'k')"><option value="none">仅覆盖结果</option><option v-for="value in data.options.find(o => o.threshold_m === data!.threshold_m)?.k_values ?? []" :key="value" :value="value">K = {{ value }}</option></select></label>
             <label v-if="view === 'gaps'">相邻规则<select aria-label="缺口相邻规则" :value="data.adjacency" :disabled="busy" @change="selectScenario($event, 'adjacency')"><option value="rook">共边</option><option value="queen">共边或共点</option></select></label>
             <span>{{ data.grids.length }} 个网格</span>
           </div>
-          <AnalysisMaps v-if="data.mode !== 'synthetic'" :data="data" :view="view" :selected-id="selectedId" @select="selectedId = $event" />
+          <AnalysisMaps v-if="data.mode !== 'synthetic'" :data="data" :view="view" :selected-id="selectedId"
+            :reference="reference" @select="selectedId = $event" />
           <div v-else class="spatial-maps" :class="{ single: view === 'gaps' }">
             <figure v-for="panel in panels" :key="panel.column">
               <figcaption>{{ panel.title }}</figcaption>

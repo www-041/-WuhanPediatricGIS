@@ -55,7 +55,7 @@ const dimensions = [
       <div class="panel-card intro-card">
         <p class="card-kicker">武昌区儿童医疗资源空间可达性与优化分析平台</p>
         <h2 class="overview-title">研究概览</h2>
-        <p class="overview-desc">围绕儿童医疗服务空间分布与交通可达性，构建人口加权覆盖评价、MCLP 选址优化与 WebGIS 辅助决策原型。当前研究边界为武昌区及周边，权威边界待组内确认。</p>
+        <p class="overview-desc">围绕儿童医疗服务空间分布与交通可达性，开展人口加权覆盖评价和 MCLP 选址优化。{{ mode === 'real_validated' && isReady ? '研究区为武昌区（含石洞街道飞地），路网含 5 公里外扩范围。' : '研究边界以相应数据批次为准。' }}</p>
         <div class="hero-tags">
           <span>工作日 14:00 / 21:00</span>
           <span>普通儿科门诊</span>
@@ -65,10 +65,10 @@ const dimensions = [
 
       <!-- 统计卡片 2×2 -->
       <div class="stat-grid">
-        <div class="mini-stat"><span class="mini-stat-label">候选医疗机构</span><strong>{{ fmt(counts.facilities) ?? '待接入' }}</strong><small>家 · 待验收</small></div>
-        <div class="mini-stat"><span class="mini-stat-label">候选需求点</span><strong>{{ fmt(counts.population) ?? '待接入' }}</strong><small>个 · 待验收</small></div>
-        <div class="mini-stat"><span class="mini-stat-label">机动车道路</span><strong>{{ fmt(counts.roads) ?? '待接入' }}</strong><small>条 · 待验收</small></div>
-        <div class="mini-stat"><span class="mini-stat-label">栅格儿童人口</span><strong>{{ fmt(reference?.population_total) ?? '待接入' }}</strong><small>人 · 待核验</small></div>
+        <div class="mini-stat"><span class="mini-stat-label">医疗机构</span><strong>{{ fmt(counts.facilities) ?? '待接入' }}</strong><small>家</small></div>
+        <div class="mini-stat"><span class="mini-stat-label">人口需求点</span><strong>{{ fmt(counts.population) ?? '待接入' }}</strong><small>个</small></div>
+        <div class="mini-stat"><span class="mini-stat-label">机动车道路</span><strong>{{ fmt(counts.roads) ?? '待接入' }}</strong><small>条</small></div>
+        <div class="mini-stat"><span class="mini-stat-label">栅格儿童人口</span><strong>{{ fmt(reference?.population_total) ?? '待接入' }}</strong><small>人 · 栅格估计</small></div>
       </div>
 
       <!-- 研究流程 -->
@@ -102,10 +102,12 @@ const dimensions = [
         </div>
         <MapCanvas
           :mode="mode" :data-ready="isReady" :reference-ready="referenceReady" time="14:00" :threshold="3000"
+          :reference-research-zone="referenceReady && Boolean(reference?.counts.research_zone)" :reference-demand-points="referenceReady && Boolean(reference?.counts.population_points_layer)"
+          :reference-road-access="referenceReady && Boolean(reference?.counts.access_points && reference?.counts.access_lines)"
           :coverage-active="false" :selected-facility-ids="[]" :active="true"
         />
         <div class="overview-map-cta">
-          <p>{{ referenceReady ? '服务口径与研究区界待核验' : 'OpenLayers 动态地图' }}</p>
+          <p>{{ mode === 'real_validated' && isReady ? '正式数据 · 可运行覆盖与优化' : referenceReady ? '团队参考图层' : 'OpenLayers 动态地图' }}</p>
           <button class="btn btn-primary btn-sm" type="button" @click="emit('navigate', 'spatial')">进入空间分析 ›</button>
         </div>
       </section>

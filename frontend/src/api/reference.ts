@@ -5,7 +5,8 @@ export interface ReferenceStatus {
   state: 'ready' | 'pending'; data_label: string; is_synthetic: false; analysis_ready: false
   dataset_version?: string; message_zh: string; population_total?: number
   facility_statistics?: { out14: number; out21: number; extension_candidates: number }
-  counts: Partial<Record<'facilities' | 'population' | 'roads' | 'study_area', number>>
+  counts: Partial<Record<'facilities' | 'population' | 'roads' | 'study_area' | 'research_zone' | 'population_points_layer' | 'access_points' | 'access_lines', number>>
+  maps?: Array<{ map_id: string; dataset_version: string; source: string; owner: string; notes?: string }>
 }
 async function request<T>(path: string): Promise<T> {
   let response: Response
@@ -18,6 +19,7 @@ async function request<T>(path: string): Promise<T> {
 export const referenceApi = {
   status: () => request<ReferenceStatus>(''),
   layer: (name: string) => request<GeoJsonCollection>('/layers/' + encodeURIComponent(name)),
+  figureUrl: (mapId: string) => '/spatial-analysis/api/reference/figures/' + encodeURIComponent(mapId),
   facilities: (params: { q: string; district: string; time: ScenarioTime }) => request<{ count: number; items: Facility[] }>('/facilities?' + new URLSearchParams(params)),
   facility: (id: string) => request<Facility>('/facilities/' + encodeURIComponent(id)),
 }
