@@ -6,7 +6,7 @@ export interface ReferenceStatus {
   dataset_version?: string; message_zh: string; population_total?: number
   facility_statistics?: { out14: number; out21: number; extension_candidates: number }
   counts: Partial<Record<'facilities' | 'population' | 'roads' | 'study_area' | 'research_zone' | 'population_points_layer' | 'access_points' | 'access_lines', number>>
-  maps?: Array<{ map_id: string; dataset_version: string; source: string; owner: string; notes?: string }>
+  maps?: Array<{ map_id: string; dataset_version: string; source: string; owner: string; notes?: string; description?: string }>
 }
 async function request<T>(path: string): Promise<T> {
   let response: Response

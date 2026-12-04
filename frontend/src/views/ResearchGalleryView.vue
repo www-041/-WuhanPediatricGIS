@@ -28,9 +28,9 @@ const figures: Figure[] = [
   { id: '06', title: '医疗资源与儿童人口供需叠加图', category: 'B', categoryLabel: '儿童人口分析', desc: '医疗机构点位与儿童人口需求叠加，呈现供需空间匹配概貌。', source: '机构点 + 人口栅格', method: '多源叠加分析', owner: '待登记（儿童人口组）', span: 4 },
   { id: '07', title: '机动车道路网络分布图', category: 'C', categoryLabel: '道路网络分析', desc: '武汉研究区及外围机动车道路网络，含桥梁、隧道与通行道路筛选。', source: 'Geofabrik / OSM 道路', method: '道路筛选 · 网络制图', owner: '待登记（道路网络组）', span: 4 },
   { id: '08', title: '医疗最短道路路径分析示例图', category: 'C', categoryLabel: '道路网络分析', desc: '抽样需求点到机构的最短道路路径示例，验证网络拓扑与距离计算。', source: 'MapGIS 网络分析', method: '最短路径分析', owner: '待登记（道路网络组）', span: 4 },
-  { id: '09', title: '昼夜儿科医疗可达性对比图', category: 'D', categoryLabel: '综合空间分析', desc: '14:00 与 21:00 人口加权覆盖对比，展示夜间服务收缩与覆盖缺口。', source: '覆盖计算 + OD 矩阵', method: '人口加权覆盖评价', owner: '待登记（综合空间组）', featured: true, span: 8 },
-  { id: '10', title: '夜间医疗服务不足区域图', category: 'D', categoryLabel: '综合空间分析', desc: '21:00 仍未覆盖的儿童人口集中区域及缺口区域分组。', source: '覆盖计算 · 邻接分组', method: '缺口区域识别', owner: '待登记（综合空间组）', span: 4 },
-  { id: '11', title: 'MCLP 优化前后对比图', category: 'D', categoryLabel: '综合空间分析', desc: 'K 家延时机构优化前后覆盖变化，区分原有覆盖 / 新增覆盖 / 仍未覆盖。', source: 'MCLP 优化模型输出', method: '优化前后对比', owner: '待登记（综合空间组）', featured: true, span: 8 },
+  { id: '09', title: '昼夜儿科医疗可达性对比图', category: 'D', categoryLabel: '综合空间分析', desc: '14:00 与 21:00 人口加权覆盖对比，展示夜间服务收缩与覆盖缺口。', source: '覆盖计算 + OD 矩阵', method: '人口加权覆盖评价', owner: '白佳琪（综合空间分析）', featured: true, span: 8 },
+  { id: '10', title: '夜间医疗服务不足区域图', category: 'D', categoryLabel: '综合空间分析', desc: '21:00 仍未覆盖的儿童人口集中区域及缺口区域分组。', source: '覆盖计算 · 邻接分组', method: '缺口区域识别', owner: '白佳琪（综合空间分析）', span: 4 },
+  { id: '11', title: 'MCLP 优化前后对比图', category: 'D', categoryLabel: '综合空间分析', desc: 'K 家延时机构优化前后覆盖变化，区分原有覆盖 / 新增覆盖 / 仍未覆盖。', source: 'MCLP 优化模型输出', method: '优化前后对比', owner: '白佳琪（综合空间分析）', featured: true, span: 8 },
 ]
 
 const categories = [
@@ -53,6 +53,8 @@ const deliveredFigures = computed(() => new Map(
 ))
 
 function description(figure: Figure) {
+  const deliveredDescription = deliveredFigures.value.get(figure.id)?.description
+  if (deliveredDescription) return deliveredDescription
   const stats = reference.value?.facility_statistics
   const facilities = reference.value?.counts.facilities
   if (figure.id === '01' && typeof facilities === 'number') return `参考图层含 ${facilities} 家机构。${figure.desc}`
