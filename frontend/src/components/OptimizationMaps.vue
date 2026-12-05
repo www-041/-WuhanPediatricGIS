@@ -16,16 +16,20 @@ import type { Facility, GeoJsonFeature, ScenarioTime } from '../types/api'
 const props = defineProps<{
   features: GeoJsonFeature[]
   selectedFacilities: Facility[]
+  focusId?: string
   mode: 'real_validated' | 'synthetic_demo'
   time: ScenarioTime
 }>()
 
+const emit = defineEmits<{ select: [id: string] }>()
 const targets = ref<Record<string, HTMLDivElement | null>>({})
 let maps: Map[] = []
 let gridLayers: VectorLayer<VectorSource>[] = []
 let observer: ResizeObserver | undefined
 let sharedView: View | undefined
 let fitted = false
+let mounted = false
+let buildGeneration = 0
 const format = new GeoJSON()
 
 const green = '#1b9b84'
@@ -33,7 +37,7 @@ const orange = '#e69a29'
 const red = '#c36c75'
 const grey = '#adbac8'
 
-const panels = [{ key: 'baseline', title: '优化前 · Baseline' }, { key: 'optimized', title: '优化后 · Optimized' }] as const
+const panels = [{ key: 'baseline', title: '优化前' }, { key: 'optimized', title: '优化后' }] as const
 
 function gridStyle(panel: 'baseline' | 'optimized') {
   return (feature: import('ol/Feature.js').FeatureLike) => {
@@ -77,8 +81,10 @@ function resizeAndFit() {
 }
 
 async function rebuild() {
+  const generation = ++buildGeneration
   dispose()
   await nextTick()
+  if (!mounted || generation !== buildGeneration) return
   sharedView = new View({ projection: 'EPSG:3857', center: [12730000, 3570000], zoom: 11 })
   const dataProjection = 'EPSG:4326'
   for (const panel of panels) {
@@ -93,11 +99,15 @@ async function rebuild() {
         .map(f => new Feature({ geometry: new Point(fromLonLat([f.lon, f.lat])), facility_id: f.facility_id, name: f.name }))
       overlays.push(new VectorLayer({
         source: new VectorSource({ features: selected }),
-        style: new Style({ image: new CircleStyle({ radius: 7, fill: new Fill({ color: orange }), stroke: new Stroke({ color: '#fff', width: 2 }) }) }),
+        style: new Style({ image: new CircleStyle({ radius: 7, fill: new Fill({ color: '#25495d' }), stroke: new Stroke({ color: '#fff', width: 2 }) }) }),
       }))
     }
     const basemap = props.mode === 'real_validated' ? [createReferenceBasemap(() => {})] : []
     const map = new Map({ target, view: sharedView, layers: [...basemap, ...overlays] })
+    map.on('singleclick', event => {
+      const id = map.forEachFeatureAtPixel(event.pixel, feature => feature.get('facility_id'), { hitTolerance: 5 })
+      if (typeof id === 'string') emit('select', id)
+    })
     maps.push(map); gridLayers.push(gridLayer)
   }
   observer = new ResizeObserver(resizeAndFit)
@@ -105,12 +115,15 @@ async function rebuild() {
   resizeAndFit()
 }
 
-const featureKey = computed(() => props.features.length)
-const facilityKey = computed(() => props.selectedFacilities.map(f => f.facility_id).join('|'))
-
-onMounted(() => { void rebuild() })
-watch([featureKey, facilityKey], () => { void rebuild() })
-onBeforeUnmount(dispose)
+const focused = computed(() => props.selectedFacilities.find(facility => facility.facility_id === props.focusId))
+watch(focused, facility => {
+  if (facility?.lon != null && facility.lat != null) {
+    sharedView?.animate({ center: fromLonLat([facility.lon, facility.lat]), zoom: Math.max(sharedView.getZoom() ?? 12, 15), duration: 300 })
+  }
+})
+onMounted(() => { mounted = true; void rebuild() })
+watch(() => [props.features, props.selectedFacilities], () => { if (mounted) void rebuild() })
+onBeforeUnmount(() => { mounted = false; ++buildGeneration; dispose() })
 </script>
 
 <template>
@@ -126,7 +139,8 @@ onBeforeUnmount(dispose)
       <span><i style="background:#e69a29" />新增覆盖</span>
       <span><i style="background:#c36c75" />仍未覆盖</span>
       <span><i style="background:#adbac8" />未知</span>
-      <span class="legend-facility"><i style="background:#e69a29; border-radius:50%" />模拟推荐机构</span>
+      <span class="legend-facility"><i style="background:#25495d; border-radius:50%" />推荐延时机构</span>
+      <strong v-if="focused">{{ focused.name }} · {{ focused.district ?? '行政区待核实' }}</strong>
     </div>
   </div>
 </template>

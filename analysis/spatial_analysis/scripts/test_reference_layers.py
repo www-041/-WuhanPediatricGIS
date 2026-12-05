@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 import tempfile
 import threading
 import unittest
@@ -69,6 +70,33 @@ class ReferenceLayerTests(unittest.TestCase):
         with self.assertRaises(HTTPError):
             self.get('/api/reference/layers/roads')
         self.assertFalse(self.get('/api/session')['state']['loaded'])
+
+    def test_integrated_pdf_checks_version_and_checksum(self):
+        manifest = self.root / 'manifest.json'
+        status = json.loads(manifest.read_text())
+        status['dataset_version'] = 'fixture-version'
+        manifest.write_text(json.dumps(status))
+        bundle = self.root.parent / 'integrated_figures_v1'
+        bundle.mkdir()
+        filename = 'figure_09_3km.pdf'
+        pdf = b'%PDF-1.7 synthetic fixture'
+        (bundle / filename).write_bytes(pdf)
+        provenance = {
+            'dataset_version': status['dataset_version'], 'data_label': 'REAL_VALIDATED',
+            'outputs': [{'file': filename, 'bytes': len(pdf), 'sha256': sha256(pdf).hexdigest()}],
+        }
+        (bundle / 'provenance.json').write_text(json.dumps(provenance))
+        self.assertIn(filename, self.get('/api/reference')['integrated_assets'])
+        path = '/api/reference/figure-assets/' + filename
+        with urlopen(self.base + path) as response:
+            self.assertEqual(response.headers.get_content_type(), 'application/pdf')
+            self.assertEqual(response.read(), pdf)
+        (bundle / filename).write_bytes(pdf[:-1] + b'X')
+        with self.assertRaises(HTTPError):
+            self.get(path)
+        status['dataset_version'] = 'different-version'
+        manifest.write_text(json.dumps(status))
+        self.assertEqual(self.get('/api/reference')['integrated_assets'], [])
 
     def test_reference_store_cannot_claim_model_acceptance(self):
         (self.root/'manifest.json').write_text(json.dumps({'state':'ready','data_label':LABEL,'analysis_ready':True}))

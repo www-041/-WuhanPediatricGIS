@@ -1,233 +1,204 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { ComparisonResponse, DataMode, OptimizationLayer, OptimizationResponse } from '../types/api'
-import EmptyState from '../components/ui/EmptyState.vue'
-import LoadingState from '../components/ui/LoadingState.vue'
-import StatusBadge from '../components/ui/StatusBadge.vue'
 import OptimizationMaps from '../components/OptimizationMaps.vue'
 
-const props = defineProps<{ mode: DataMode; isReady: boolean; trialReady?: boolean }>()
+const props = defineProps<{ mode: DataMode; isReady: boolean; dataVersion?: string | null; trialReady?: boolean }>()
 const emit = defineEmits<{ openTrial: [] }>()
 
 const threshold = ref(3000)
 const k = ref(1)
 const busy = ref(false)
 const error = ref('')
+const layerError = ref('')
+const comparisonLoading = ref(false)
+const comparisonError = ref('')
 const optimization = ref<OptimizationResponse | null>(null)
 const layer = ref<OptimizationLayer | null>(null)
 const compare = ref<ComparisonResponse | null>(null)
-
+const focusedId = ref('')
 const thresholds = [3000, 5000]
 const kValues = [0, 1, 3, 5]
+const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
+let generation = 0
+let defaultVersion: string | undefined
 
-const fmt = (value: number | null | undefined) =>
-  value == null ? null : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 }).format(value)
-const pct = (value: number | null | undefined) =>
-  value == null ? null : `${Number(value).toFixed(1)}%`
-
+const fmt = (value: number | null | undefined) => value == null ? '—' : number.format(value)
+const pct = (value: number | null | undefined) => value == null ? '—' : value.toFixed(2) + '%'
 const summary = computed(() => optimization.value?.summary)
-const stillUncovered = computed(() =>
-  optimization.value?.by_grid.filter(grid => grid.optimized_covered === false).reduce((sum, grid) => sum + grid.pop_0_14, 0) ?? null,
-)
-const unknownPopulation = computed(() =>
-  optimization.value?.by_grid.filter(grid => grid.optimized_covered == null).reduce((sum, grid) => sum + grid.pop_0_14, 0) ?? null,
-)
-
+const delta = computed(() => summary.value?.baseline_rate == null || summary.value.optimized_rate == null
+  ? null : summary.value.optimized_rate - summary.value.baseline_rate)
 const scenarioRows = computed(() => {
-  const rows = compare.value?.scenarios.filter(s => s.analysis === 'optimization') ?? []
-  return rows.map(row => {
-    if (row.analysis !== 'optimization') return null
-    if (row.status === 'infeasible') return { k: row.k, status: 'infeasible' as const, rate: null }
-    return { k: row.k, status: 'complete' as const, rate: row.summary.optimized_rate }
-  }).filter((r): r is NonNullable<typeof r> => r !== null)
+  let previous: number | undefined
+  return (compare.value?.scenarios ?? []).filter(row => row.analysis === 'optimization').sort((a, b) => a.k - b.k).map(row => {
+    if (row.status !== 'complete') return { k: row.k, rate: null, gain: null, incremental: null, feasible: false }
+    const gain = row.summary.newly_covered_population
+    const incremental = previous === undefined ? null : gain - previous
+    previous = gain
+    return { k: row.k, rate: row.summary.optimized_rate, gain, incremental, feasible: true }
+  })
 })
-const maxRate = computed(() => Math.max(100, ...scenarioRows.value.map(r => r.rate ?? 0)))
+const features = computed(() => {
+  const grids = new Map(optimization.value?.by_grid.map(grid => [grid.grid_id, grid]))
+  return layer.value?.features.flatMap(feature => {
+    const grid = grids.get(String(feature.properties.grid_id))
+    return grid ? [{ ...feature, properties: { ...feature.properties, ...grid } }] : []
+  }) ?? []
+})
 
-function friendlyError(error: unknown) {
-  return error instanceof ApiError ? error.message : '服务暂时不可用，请检查连接后重试。'
-}
-
-async function run() {
-  if (!props.isReady || busy.value) return
-  busy.value = true
+function clearResult() {
+  ++generation
+  busy.value = false
   error.value = ''
+  layerError.value = ''
+  comparisonLoading.value = false
+  comparisonError.value = ''
   optimization.value = null
   layer.value = null
   compare.value = null
+  focusedId.value = ''
+}
+function changeK(value: number) { if (value !== k.value) { k.value = value; clearResult() } }
+function changeThreshold(value: number) { if (value !== threshold.value) { threshold.value = value; clearResult() } }
+function friendlyError(value: unknown) {
+  return value instanceof ApiError || value instanceof Error ? value.message : '分析服务暂不可用。'
+}
+async function run() {
+  if (!props.isReady || busy.value) return
+  clearResult()
+  const current = generation
   const request = { mode: props.mode, time: '21:00' as const, threshold_m: threshold.value, k: k.value }
+  busy.value = true
   try {
-    optimization.value = await api.solveOptimization(request)
-    layer.value = await api.getOptimizationLayer(request)
+    const result = await api.solveOptimization(request)
+    if (current !== generation) return
+    if (result.mode !== request.mode || (props.dataVersion && result.dataset_version !== props.dataVersion)) {
+      throw new Error('求解结果与当前数据版本不一致。')
+    }
+    optimization.value = result
+    comparisonLoading.value = true
+    void api.compareScenarios({ mode: request.mode, thresholds_m: [request.threshold_m], k_values: kValues })
+      .then(comparison => {
+        if (current !== generation) return
+        if (comparison.dataset_version !== result.dataset_version || comparison.data_label !== result.data_label) {
+          throw new Error('对比结果与当前数据版本不一致。')
+        }
+        compare.value = comparison
+      })
+      .catch(err => { if (current === generation) comparisonError.value = friendlyError(err) })
+      .finally(() => { if (current === generation) comparisonLoading.value = false })
     try {
-      const result = await api.compareScenarios({ mode: request.mode, thresholds_m: [request.threshold_m], k_values: kValues })
-      if (result.dataset_version === optimization.value.dataset_version && result.data_label === optimization.value.data_label) {
-        compare.value = result
+      const loaded = await api.getOptimizationLayer(request)
+      if (current !== generation) return
+      if (loaded.data_label !== result.data_label || loaded.dataset_version !== result.dataset_version
+        || loaded.parameters.threshold_m !== request.threshold_m || loaded.parameters.k !== request.k) {
+        throw new Error('图层与当前求解情景不一致。')
       }
-    } catch { compare.value = null }
+      layer.value = loaded
+    } catch (err) {
+      if (current === generation) layerError.value = friendlyError(err)
+    }
   } catch (err) {
-    optimization.value = null
-    layer.value = null
-    error.value = friendlyError(err)
+    if (current === generation) error.value = friendlyError(err)
   } finally {
-    busy.value = false
+    if (current === generation) busy.value = false
   }
 }
-
-function changeK(value: number) { k.value = value; optimization.value = null; layer.value = null; compare.value = null }
-function changeThreshold(value: number) { threshold.value = value; optimization.value = null; layer.value = null; compare.value = null }
+watch(() => [props.mode, props.dataVersion, props.isReady], () => {
+  clearResult()
+  if (props.mode !== 'real_validated' || !props.isReady || !props.dataVersion || props.dataVersion === defaultVersion) return
+  defaultVersion = props.dataVersion
+  if (threshold.value === 3000 && k.value === 1) void run()
+}, { immediate: true })
+onBeforeUnmount(() => { ++generation })
 </script>
 
 <template>
-  <div class="dashboard">
-    <div class="dashboard-middle">
-      <!-- 优化参数 -->
-      <div class="panel-card">
-        <p class="card-kicker">MCLP · Scenario</p>
-        <h3 class="card-title">优化参数</h3>
-        <div class="param-block">
-          <span class="param-label">分析时段</span>
-          <span class="param-static">工作日 21:00 · 夜间基线</span>
+  <div class="optimization-page">
+    <section class="optimization-toolbar" aria-label="优化参数">
+      <strong>工作日 21:00 基线</strong>
+      <div class="param-block">
+        <span>路网距离</span>
+        <div class="segmented" role="group" aria-label="优化路网距离">
+          <button v-for="t in thresholds" :key="t" type="button" :disabled="busy" :aria-pressed="threshold === t" @click="changeThreshold(t)">{{ t / 1000 }} km</button>
         </div>
-        <div class="param-block">
-          <span class="param-label">距离阈值</span>
-          <div class="segmented">
-            <button v-for="t in thresholds" :key="t" type="button" :disabled="busy" :class="{ active: threshold === t }" @click="changeThreshold(t)">{{ t / 1000 }} km</button>
-          </div>
-        </div>
-        <div class="param-block">
-          <span class="param-label">新增机构数 K</span>
-          <div class="segmented">
-            <button v-for="value in kValues" :key="value" type="button" :disabled="busy" :class="{ active: k === value }" @click="changeK(value)">K={{ value }}</button>
-          </div>
-        </div>
-        <button class="btn btn-primary run-btn" type="button" :disabled="!isReady || busy" @click="run">
-          {{ busy ? '正在求解…' : '执行优化求解' }}
-        </button>
-        <template v-if="!isReady">
-          <p class="availability-note">正式优化须通过道路距离矩阵与机构资格验收。</p>
-          <button v-if="trialReady" class="btn btn-secondary run-btn" type="button" @click="emit('openTrial')">查看基于真实数据的优化试算</button>
-        </template>
       </div>
-
-      <!-- 核心指标 -->
-      <div v-if="optimization" class="panel-card">
-        <div class="card-head">
-          <div><p class="card-kicker">Metrics</p><h3 class="card-title">核心优化指标</h3></div>
-          <StatusBadge v-if="mode === 'synthetic_demo'" variant="synthetic" label="TEST" />
+      <div class="param-block">
+        <span>延时机构上限 K</span>
+        <div class="segmented" role="group" aria-label="延时机构上限 K">
+          <button v-for="value in kValues" :key="value" type="button" :disabled="busy" :aria-pressed="k === value" @click="changeK(value)">K={{ value }}</button>
         </div>
-        <div class="metric-grid-2">
-          <div class="mini-stat"><span>优化前覆盖率</span><strong>{{ pct(summary?.baseline_rate) ?? '待接入' }}</strong></div>
-          <div class="mini-stat"><span>优化后覆盖率</span><strong>{{ pct(summary?.optimized_rate) ?? '待接入' }}</strong></div>
-          <div class="mini-stat"><span>新增覆盖人口</span><strong>{{ fmt(summary?.newly_covered_population) ?? '待接入' }}</strong><small>人</small></div>
-          <div class="mini-stat"><span>仍未覆盖人口</span><strong>{{ fmt(stillUncovered) ?? '待接入' }}</strong><small>人</small></div>
-        </div>
-        <p v-if="unknownPopulation" class="result-note warning-note">另有 {{ fmt(unknownPopulation) }} 人覆盖关系未知，未计入「仍未覆盖」。</p>
       </div>
+      <button class="button-primary run-btn" type="button" :disabled="!isReady || busy" @click="run">{{ busy ? '正在求解…' : '执行优化求解' }}</button>
+      <button v-if="!isReady && trialReady" class="button-secondary" type="button" @click="emit('openTrial')">查看试算</button>
+    </section>
 
-      <!-- 推荐机构 -->
-      <div v-if="optimization" class="panel-card">
-        <div class="card-head">
-          <div><p class="card-kicker">Recommended</p><h3 class="card-title">推荐机构详情</h3></div>
-          <span class="count-chip">{{ optimization.selected_facilities.length }} 家</span>
-        </div>
-        <div v-if="optimization.selected_facilities.length === 0" class="no-candidates">K=0，保持现状覆盖，无新增推荐机构。</div>
-        <ul v-else class="recommended-list">
-          <li v-for="(facility, index) in optimization.selected_facilities" :key="facility.facility_id">
-            <span class="rec-rank">{{ String(index + 1).padStart(2, '0') }}</span>
-            <span class="rec-copy"><strong>{{ facility.name }}</strong><small>{{ facility.facility_id }} · {{ facility.district || '行政区待补充' }}</small></span>
+    <section class="optimization-metrics" aria-label="核心优化指标">
+      <article><span>现状覆盖率</span><strong>{{ pct(summary?.baseline_rate) }}</strong></article>
+      <article><span>优化覆盖率</span><strong>{{ pct(summary?.optimized_rate) }}</strong><small v-if="delta != null">+{{ delta.toFixed(2) }} 个百分点</small></article>
+      <article><span>新增覆盖儿童人口</span><strong>{{ fmt(summary?.newly_covered_population) }}</strong><small v-if="summary">人 · 估计</small></article>
+    </section>
+
+    <section class="optimization-card">
+      <div class="card-heading"><h2>优化前后空间对比</h2><span>{{ threshold / 1000 }} km · K={{ k }}</span></div>
+      <OptimizationMaps v-if="optimization && layer" :features="features" :selected-facilities="optimization.selected_facilities"
+        :focus-id="focusedId" :mode="mode" time="21:00" @select="focusedId = $event" />
+      <p v-else class="map-state" role="status">{{ busy ? '正在载入优化地图…' : error || layerError || (isReady ? '尚未求解' : '正式数据待接入') }}</p>
+      <p v-if="(error || layerError) && layer" class="optimization-error" role="alert">{{ error || layerError }}</p>
+    </section>
+
+    <div class="optimization-detail">
+      <section class="optimization-card">
+        <div class="card-heading"><h2>不同 K 值收益</h2><span>{{ threshold / 1000 }} km</span></div>
+        <table v-if="scenarioRows.length">
+          <thead><tr><th scope="col">K</th><th scope="col">覆盖率</th><th scope="col">新增人口</th><th scope="col">较上一方案（人）</th></tr></thead>
+          <tbody><tr v-for="row in scenarioRows" :key="row.k" :class="{ current: k === row.k }">
+            <th scope="row">{{ row.k }}</th><td><span class="rate-cell"><span v-if="row.rate != null" class="rate-track" aria-hidden="true"><i :style="{ width: row.rate + '%' }" /></span>{{ row.feasible ? pct(row.rate) : '不可行' }}</span></td><td>{{ fmt(row.gain) }}</td><td>{{ fmt(row.incremental) }}</td>
+          </tr></tbody>
+        </table>
+        <p v-else class="panel-note">{{ comparisonLoading || busy ? '正在比较方案…' : comparisonError || '尚无对比结果' }}</p>
+      </section>
+      <section class="optimization-card">
+        <div class="card-heading"><h2>推荐延时机构</h2><span v-if="optimization">{{ optimization.selected_facilities.length }} 家</span></div>
+        <ul v-if="optimization?.selected_facilities.length" class="opt-facilities">
+          <li v-for="facility in optimization.selected_facilities" :key="facility.facility_id">
+            <button type="button" :class="{ current: focusedId === facility.facility_id }" @click="focusedId = focusedId === facility.facility_id ? '' : facility.facility_id">
+              <strong>{{ facility.name }}</strong>
+              <span>{{ facility.district || '行政区待核实' }} · 21:00 {{ facility.out21 === '1' ? '开放' : facility.out21 === '0' ? '未开放' : '未知' }} · 延时候选</span>
+            </button>
           </li>
         </ul>
-        <p class="result-note">模型输出的规划情景，不代表机构已同意延时。等价最优解可能存在。</p>
-      </div>
-
-      <!-- 场景对比 -->
-      <div class="panel-card">
-        <div class="card-head">
-          <div><p class="card-kicker">Comparison</p><h3 class="card-title">不同 K 值对比</h3></div>
-          <span class="count-chip">{{ threshold / 1000 }} km</span>
-        </div>
-        <div v-if="scenarioRows.length" class="compare-bars">
-          <div v-for="row in scenarioRows" :key="row.k" class="compare-bar-row">
-            <span class="compare-label">K={{ row.k }}</span>
-            <div class="compare-track"><div class="compare-fill" :class="{ infeasible: row.status === 'infeasible' }" :style="{ width: `${(row.rate ?? 0) / maxRate * 100}%` }" /></div>
-            <span class="compare-value">{{ row.status === 'infeasible' ? '不可行' : pct(row.rate) }}</span>
-          </div>
-        </div>
-        <EmptyState v-else icon="▥" title="暂无对比数据" description="运行一次优化后展示 K=0/1/3/5 覆盖率对比。" />
-      </div>
+        <p v-else class="panel-note">{{ optimization ? '该方案未推荐延时机构' : '尚无推荐结果' }}</p>
+      </section>
     </div>
-
-    <!-- 地图区 -->
-    <section class="dashboard-map opt-map-panel">
-      <div class="map-toolbar">
-        <span class="map-heading-icon">✣</span>
-        <div><strong>优化前后空间对比</strong><small>{{ mode === 'synthetic_demo' ? '合成测试 · 不对应真实位置' : '基线 vs MCLP 优化结果' }}</small></div>
-      </div>
-      <div class="opt-map-stage">
-        <template v-if="optimization && layer">
-          <OptimizationMaps :features="layer.features" :selected-facilities="optimization.selected_facilities" :mode="mode" time="21:00" />
-        </template>
-        <div v-else-if="busy" class="map-empty"><LoadingState label="正在求解 MCLP 最大覆盖选址…" /></div>
-        <div v-else-if="error" class="map-empty"><EmptyState icon="!" title="优化请求未完成" :description="error" /></div>
-        <div v-else class="map-empty"><EmptyState icon="✣" title="等待运行优化求解" :description="isReady ? '选择阈值与 K 值后运行。' : '正式数据待接入，不显示虚构优化收益。'" /></div>
-      </div>
-      <p v-if="optimization && layer" class="map-caption">{{ layer.geometry_source === 'population_grid' ? '人口网格面几何' : '人口需求点几何' }} · 新增覆盖人口不重复计入原有覆盖。</p>
-    </section>
   </div>
 </template>
 
 <style scoped>
-.panel-card { padding: 16px 18px; border: 1px solid var(--card-border); border-radius: 18px; background: var(--card); box-shadow: var(--shadow-sm); }
-.card-kicker { margin: 0 0 4px; color: var(--kicker); font-size: 10px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
-.card-title { margin: 0; color: var(--heading); font-size: 15px; font-weight: 700; }
-.card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-
-.param-block { display: flex; flex-direction: column; gap: 6px; margin-top: 13px; }
-.param-label { color: var(--text-muted); font-size: 11px; font-weight: 600; }
-.param-static { padding: 8px 12px; border: 1px solid var(--divider); border-radius: 10px; color: var(--text); background: var(--surface-soft); font-size: 12px; }
-.segmented { display: inline-flex; gap: 4px; padding: 4px; border: 1px solid var(--divider); border-radius: 12px; background: var(--surface-soft); }
-.segmented button { min-width: 44px; height: 30px; padding: 0 11px; border: 0; border-radius: 9px; color: var(--text-muted); background: transparent; font-size: 11px; font-weight: 600; }
-.segmented button.active { color: var(--on-accent); background: var(--primary); }
-.run-btn { width: 100%; margin-top: 16px; }
-.availability-note { margin: 12px 0 0; padding: 9px 11px; border-radius: 9px; color: #8b6424; background: var(--orange-soft); font-size: 10px; line-height: 1.5; }
-
-.metric-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.mini-stat { padding: 12px 13px; border: 1px solid var(--card-border); border-radius: 14px; background: var(--card); }
-.mini-stat span { display: block; margin-bottom: 6px; color: var(--text-muted); font-size: 10px; font-weight: 600; }
-.mini-stat strong { color: var(--heading); font-size: 20px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.mini-stat small { margin-left: 3px; color: #a2aec0; font-size: 9px; font-weight: 500; }
-.count-chip { padding: 4px 9px; border-radius: 7px; color: var(--on-accent); background: var(--primary-soft); font-size: 11px; font-weight: 700; }
-
-.recommended-list { margin: 0; padding: 0; list-style: none; }
-.recommended-list li { display: flex; align-items: center; gap: 11px; padding: 10px 0; border-bottom: 1px solid var(--surface-soft); }
-.recommended-list li:last-child { border-bottom: 0; }
-.rec-rank { display: grid; width: 26px; height: 26px; flex: 0 0 auto; place-items: center; border-radius: 8px; color: #8a6a20; background: var(--accent-yellow); font-size: 10px; font-weight: 700; }
-.rec-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.rec-copy strong { color: var(--heading); font-size: 12px; }
-.rec-copy small { color: var(--text-muted); font-size: 10px; }
-.no-candidates { padding: 13px; border-radius: 10px; color: var(--text-muted); background: var(--surface-soft); font-size: 11px; }
-.result-note { margin: 10px 0 0; color: var(--text-muted); font-size: 10px; line-height: 1.6; }
-.warning-note { padding: 8px 10px; border-radius: 8px; color: #8b6424; background: var(--orange-soft); }
-
-.compare-bars { display: grid; gap: 11px; margin-top: 13px; }
-.compare-bar-row { display: grid; grid-template-columns: 44px 1fr 66px; align-items: center; gap: 9px; }
-.compare-label { color: var(--text); font-size: 11px; font-weight: 600; }
-.compare-track { height: 18px; overflow: hidden; border-radius: 6px; background: var(--surface-soft); }
-.compare-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--primary-strong), var(--primary)); transition: width .4s ease; }
-.compare-fill.infeasible { background: var(--divider); }
-.compare-value { color: var(--heading); font-size: 11px; font-weight: 700; text-align: right; }
-
-.opt-map-panel { gap: 12px; padding: 14px; }
-.map-toolbar { flex: 0 0 auto; align-self: flex-start; justify-content: flex-start; gap: 9px; padding: 8px 12px; border: 1px solid var(--card-border); border-radius: 13px; background: var(--card); box-shadow: var(--shadow-sm); }
-.map-heading-icon { display: grid; width: 24px; height: 24px; place-items: center; border-radius: 8px; color: var(--on-accent); background: var(--spring-highlight); font-size: 14px; }
-.map-toolbar strong { color: var(--heading); font-size: 11px; }
-.map-toolbar small { color: var(--text-muted); font-size: 9px; }
-.map-toolbar div { display: flex; flex-direction: column; gap: 2px; }
-.opt-map-stage { display: flex; flex: 1 0 auto; min-width: 0; }
-.map-empty { display: grid; flex: 1; place-items: center; }
-.map-caption { margin: 0; padding: 0 2px; color: var(--text-muted); font-size: 11px; }
-@media (min-width: 761px) {
-  .opt-map-panel { min-height: max(540px, calc(100svh - 112px)); }
-}
+.optimization-page { display: grid; gap: 12px; padding: 16px 20px 20px; }
+.optimization-toolbar, .optimization-card, .optimization-metrics article { padding: 12px 14px; border: 1px solid var(--divider); border-radius: 10px; background: var(--card); }
+.optimization-toolbar, .param-block, .segmented, .card-heading { display: flex; align-items: center; gap: 8px; }
+.optimization-toolbar { flex-wrap: wrap; gap: 12px 20px; }
+.param-block { font-size: 13px; }
+.segmented { padding: 2px; gap: 2px; border: 1px solid var(--divider); border-radius: 8px; background: var(--surface-soft); }
+.segmented button { min-height: 32px; min-width: 42px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text); }
+.segmented button[aria-pressed=true] { background: var(--primary); color: var(--action); font-weight: 700; }
+.run-btn { margin-left: auto; min-height: 38px; }
+.optimization-metrics, .optimization-detail { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.optimization-metrics span { display: block; color: var(--text-muted); font-size: 13px; }
+.optimization-metrics strong { margin-right: 8px; color: var(--heading); font-size: 28px; font-variant-numeric: tabular-nums; }
+.optimization-metrics small { color: var(--action); }
+.card-heading { justify-content: space-between; margin-bottom: 10px; }.card-heading h2 { margin: 0; font-size: 16px; }.card-heading span { color: var(--text-muted); font-size: 13px; }
+.optimization-detail { grid-template-columns: 1fr 1fr; }
+.map-state { display: grid; min-height: 180px; place-items: center; margin: 0; background: var(--surface-soft); border-radius: 8px; color: var(--text-muted); }
+.optimization-error { color: #a53432; }.panel-note { color: var(--text-muted); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; }
+th, td { padding: 6px; border-bottom: 1px solid var(--divider); }th:first-child { text-align: left; }.current { background: var(--primary-soft); }
+.opt-facilities { margin: 0; padding: 0; list-style: none; }.opt-facilities button { display: grid; width: 100%; gap: 4px; padding: 9px; text-align: left; border: 1px solid var(--divider); border-radius: 8px; background: var(--card); }
+.opt-facilities button.current, .opt-facilities button:hover { background: var(--primary-soft); }.opt-facilities span { color: var(--text-muted); font-size: 12px; }
+.optimization-card :deep(.optimization-map) { min-height: clamp(285px, 42svh, 560px); }
+.rate-cell { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.rate-track { display: block; width: clamp(30px, 8vw, 96px); height: 5px; background: var(--divider); border-radius: 4px; overflow: hidden; }
+.rate-track i { display: block; height: 100%; background: var(--action); border-radius: 4px; }
 </style>

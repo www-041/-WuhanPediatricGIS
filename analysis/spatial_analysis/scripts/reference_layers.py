@@ -1,10 +1,17 @@
 """Read-only reference geometry. This store never makes model inputs ready."""
 import json
+from hashlib import sha256
 from pathlib import Path
 
 LAYER_NAMES = {'facilities','population','roads','study_area'}
 OPTIONAL_LAYER_NAMES = {'research_zone', 'population_points_layer', 'access_points', 'access_lines'}
 LABEL = 'REAL_REFERENCE_ONLY'
+INTEGRATED_FILES = {
+    f'figure_{map_id}_{distance}km{suffix}.{extension}'
+    for map_id, suffix in (('09', ''), ('10', ''), ('11', '_k1'))
+    for distance in (3, 5)
+    for extension in ('png', 'pdf')
+}
 
 class ReferenceLayers:
     def __init__(self, root):
@@ -23,7 +30,43 @@ class ReferenceLayers:
             raise ValueError('参考图层状态配置错误')
         if any(not (self.root/(name+'.geojson')).is_file() for name in LAYER_NAMES):
             raise ValueError('参考图层文件不完整')
+        data['integrated_assets'] = sorted(self._integrated_catalog(data.get('dataset_version')))
         return data
+
+    def _integrated_catalog(self, version):
+        if not version:
+            return {}
+        root = self.root.resolve().parent / 'integrated_figures_v1'
+        if root.resolve() != root:
+            return {}
+        try:
+            manifest = json.loads((root / 'provenance.json').read_text(encoding='utf-8'))
+            if manifest.get('dataset_version') != version or manifest.get('data_label') != 'REAL_VALIDATED':
+                return {}
+            entries = {}
+            for item in manifest.get('outputs', []):
+                name = item.get('file')
+                if name not in INTEGRATED_FILES:
+                    continue
+                path = root / name
+                if path.resolve() == path and path.is_file() and path.stat().st_size == item.get('bytes'):
+                    entries[name] = (path, item.get('sha256'))
+            return entries
+        except (OSError, ValueError, TypeError, AttributeError):
+            return {}
+
+    def integrated_figure(self, filename):
+        status = self.status()
+        if status.get('state') != 'ready':
+            return None
+        entry = self._integrated_catalog(status.get('dataset_version')).get(filename)
+        if not entry:
+            return None
+        path, digest = entry
+        body = path.read_bytes()
+        if sha256(body).hexdigest() != digest:
+            return None
+        return body
 
     def layer(self, name):
         if name not in LAYER_NAMES | OPTIONAL_LAYER_NAMES:

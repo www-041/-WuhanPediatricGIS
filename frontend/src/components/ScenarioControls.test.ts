@@ -5,14 +5,16 @@ import ScenarioControls from './ScenarioControls.vue'
 describe('scenario controls', () => {
   it('offers the two supported weekday times and emits selection changes', async () => {
     const wrapper = mount(ScenarioControls, { props: { time: '14:00', threshold: 3000, k: 1 } })
-    const options = wrapper.find('[data-testid="time-select"]').findAll('option').map((option) => option.element.value)
-    expect(options).toEqual(['14:00', '21:00'])
-    await wrapper.find('[data-testid="time-select"]').setValue('21:00')
+    const options = wrapper.findAll('[aria-label="服务时段"] button')
+    expect(options.map(option => option.text())).toEqual(['14:00', '21:00'])
+    expect(options[0]!.attributes('aria-pressed')).toBe('true')
+    await options[1]!.trigger('click')
     expect(wrapper.emitted('update:time')?.[0]).toEqual(['21:00'])
   })
 
   it('synchronizes numeric parameters and accepts K=0', async () => {
     const wrapper = mount(ScenarioControls, { props: { time: '21:00', threshold: 3000, k: 1 } })
+    await wrapper.find('[aria-label="路网距离阈值"] [aria-expanded]').trigger('click')
     await wrapper.find('[data-testid="threshold-input"]').setValue('5000')
     await wrapper.find('[data-testid="k-input"]').setValue('0')
     expect(wrapper.emitted('update:threshold')?.[0]).toEqual([5000])
@@ -21,6 +23,7 @@ describe('scenario controls', () => {
 
   it('disables analysis when distance threshold is invalid', async () => {
     const wrapper = mount(ScenarioControls, { props: { time: '21:00', threshold: 3000, k: 1 } })
+    await wrapper.find('[aria-label="路网距离阈值"] [aria-expanded]').trigger('click')
     await wrapper.find('[data-testid="threshold-input"]').setValue('0')
     await wrapper.setProps({ threshold: 0 })
     expect(wrapper.find('[data-testid="run-coverage"]').attributes('disabled')).toBeDefined()

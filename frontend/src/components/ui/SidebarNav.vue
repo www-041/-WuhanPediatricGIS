@@ -1,12 +1,8 @@
 <script setup lang="ts">
 import type { NavItem, PageId } from '../../types/nav'
 
-const props = defineProps<{
-  active: PageId
-  statusVariant?: 'accepted' | 'pending' | 'synthetic' | 'failed' | 'unknown'
-  statusLabel?: string
-}>()
-const emit = defineEmits<{ navigate: [page: PageId] }>()
+defineProps<{ active: PageId }>()
+const emit = defineEmits<{ navigate: [page: PageId]; details: [] }>()
 
 interface Item extends NavItem { icon: string }
 const items: Item[] = [
@@ -26,8 +22,8 @@ const items: Item[] = [
         </svg>
       </span>
       <span class="sidebar-brand-copy">
-        <strong>Spatial Intelligence</strong>
-        <small>儿童医疗可达性</small>
+        <strong>儿科医疗空间决策平台</strong>
+        <small>武昌区</small>
       </span>
     </a>
 
@@ -39,7 +35,7 @@ const items: Item[] = [
         class="sidebar-link"
         :class="{ active: active === item.id }"
         :aria-current="active === item.id ? 'page' : undefined"
-        :title="item.en"
+        :title="item.label"
         @click="emit('navigate', item.id)"
       >
         <svg class="sidebar-link-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" v-html="item.icon" />
@@ -48,15 +44,7 @@ const items: Item[] = [
     </nav>
 
     <div class="sidebar-footer">
-      <button type="button" class="sidebar-status" @click="emit('navigate', 'overview')">
-        <span class="status-dot" :class="statusVariant ?? 'unknown'" />
-        <span class="sidebar-status-copy">
-          <small>数据状态</small>
-          <strong>{{ statusLabel ?? '未知' }}</strong>
-        </span>
-        <span class="sidebar-status-chevron">›</span>
-      </button>
-      <p class="sidebar-foot-note">武昌区儿童医疗资源空间可达性与优化分析平台</p>
+      <button type="button" class="sidebar-link" @click="emit('details')">数据与方法</button>
     </div>
   </aside>
 </template>
@@ -64,16 +52,14 @@ const items: Item[] = [
 <style scoped>
 .sidebar-nav {
   position: fixed;
-  inset: 16px auto 16px 16px;
+  inset: 0 auto 0 0;
   z-index: 40;
   display: flex;
-  width: 216px;
+  width: 208px;
   flex-direction: column;
   padding: 18px 12px 14px;
-  border: 1px solid var(--nav-border);
-  border-radius: 22px;
+  border-right: 1px solid var(--nav-border);
   background: var(--nav-bg);
-  box-shadow: var(--shadow-md);
 }
 .sidebar-brand { display: flex; align-items: center; gap: 11px; padding: 2px 10px 16px; text-decoration: none; }
 .sidebar-logo {
@@ -82,7 +68,7 @@ const items: Item[] = [
   height: 40px;
   flex: 0 0 auto;
   place-items: center;
-  border-radius: 13px;
+  border-radius: 8px;
   color: var(--on-accent);
   background: var(--spring-highlight);
 }
@@ -99,7 +85,7 @@ const items: Item[] = [
   width: 100%;
   padding: 10px 12px;
   border: 0;
-  border-radius: 13px;
+  border-radius: 8px;
   color: var(--nav-text);
   background: transparent;
   text-align: left;
@@ -111,31 +97,6 @@ const items: Item[] = [
 .sidebar-link-label { font-size: 13px; font-weight: 600; }
 
 .sidebar-footer { padding: 12px 2px 0; border-top: 1px solid var(--nav-border); }
-.sidebar-status {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 10px 12px;
-  border: 0;
-  border-radius: 13px;
-  background: var(--nav-selection);
-  text-align: left;
-  cursor: pointer;
-  transition: transform .12s ease;
-}
-.sidebar-status:hover { transform: translateY(-1px); }
-.status-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; background: #a5b3c1; }
-.status-dot.accepted { background: #4cbf95; }
-.status-dot.pending { background: #e6b25c; }
-.status-dot.synthetic { background: #e0a83e; }
-.status-dot.failed { background: #d66a78; }
-.sidebar-status-copy { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.sidebar-status-copy small { color: var(--nav-muted); font-size: 11px; }
-.sidebar-status-copy strong { overflow: hidden; color: var(--nav-text); font-size: 12px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
-.sidebar-status-chevron { color: var(--nav-muted); font-size: 16px; }
-.sidebar-foot-note { margin: 12px 8px 0; color: var(--nav-muted); font-size: 10px; line-height: 1.55; }
-
 @media (max-width: 1100px) {
   .sidebar-nav { position: static; width: 100%; height: auto; flex-direction: row; align-items: center; gap: 10px; inset: auto; border-radius: 0; border-width: 0 0 1px 0; }
   .sidebar-brand { padding: 0; }

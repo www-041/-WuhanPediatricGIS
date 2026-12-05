@@ -6,6 +6,7 @@ export interface ReferenceStatus {
   dataset_version?: string; message_zh: string; population_total?: number
   facility_statistics?: { out14: number; out21: number; extension_candidates: number }
   counts: Partial<Record<'facilities' | 'population' | 'roads' | 'study_area' | 'research_zone' | 'population_points_layer' | 'access_points' | 'access_lines', number>>
+  integrated_assets?: string[]
   maps?: Array<{ map_id: string; dataset_version: string; source: string; owner: string; notes?: string; description?: string }>
 }
 async function request<T>(path: string): Promise<T> {
@@ -19,7 +20,20 @@ async function request<T>(path: string): Promise<T> {
 export const referenceApi = {
   status: () => request<ReferenceStatus>(''),
   layer: (name: string) => request<GeoJsonCollection>('/layers/' + encodeURIComponent(name)),
+  figureAssetUrl: (name: string) => '/spatial-analysis/api/reference/figure-assets/' + encodeURIComponent(name),
   figureUrl: (mapId: string) => '/spatial-analysis/api/reference/figures/' + encodeURIComponent(mapId),
   facilities: (params: { q: string; district: string; time: ScenarioTime }) => request<{ count: number; items: Facility[] }>('/facilities?' + new URLSearchParams(params)),
   facility: (id: string) => request<Facility>('/facilities/' + encodeURIComponent(id)),
+}
+
+// Keep only the current road resource. Failed requests can be retried.
+let roads: { key: string; request: Promise<GeoJsonCollection> } | undefined
+export function loadRoads(key: string, fetchRoads: () => Promise<GeoJsonCollection>) {
+  if (roads?.key === key) return roads.request
+  const pending = fetchRoads().catch(error => {
+    if (roads?.request === pending) roads = undefined
+    throw error
+  })
+  roads = { key, request: pending }
+  return pending
 }

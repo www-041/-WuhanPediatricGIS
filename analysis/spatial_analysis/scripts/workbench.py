@@ -188,6 +188,12 @@ def create_server(port, workspace):
                         return self.send(workspace.reference.status())
                     if path.startswith('/api/reference/layers/'):
                         return self.send(workspace.reference.layer(path.removeprefix('/api/reference/layers/')))
+                    if path.startswith('/api/reference/figure-assets/'):
+                        filename = path.removeprefix('/api/reference/figure-assets/')
+                        figure = workspace.reference.integrated_figure(filename)
+                        if figure is None:
+                            return self.send({'error': '未找到一致版本的图件'}, 404)
+                        return self.send(figure, mime='application/pdf' if filename.endswith('.pdf') else 'image/png')
                     if path.startswith('/api/reference/figures/'):
                         figure = workspace.reference.figure(path.removeprefix('/api/reference/figures/'))
                         if figure is None:

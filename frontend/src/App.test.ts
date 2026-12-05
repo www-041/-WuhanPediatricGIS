@@ -54,6 +54,11 @@ function mountApp() {
   return mount(App, { global: { stubs: { MapCanvas: true } } })
 }
 
+async function openSpatial(wrapper: ReturnType<typeof mountApp>) {
+  await wrapper.findAll('.sidebar-links button').find(button => button.text() === '空间可达性分析')!.trigger('click')
+  await flushPromises()
+}
+
 describe('decision workspace data modes', () => {
   it('allows real facility browsing without enabling unvalidated model calculations', async () => {
     vi.mocked(referenceApi.status).mockResolvedValue({ state: 'ready', data_label: 'REAL_REFERENCE_ONLY', is_synthetic: false, analysis_ready: false, counts: { facilities: 147, population: 94, roads: 36362 }, population_total: 112360.1, message_zh: '真实图层已接入' })
@@ -61,6 +66,7 @@ describe('decision workspace data modes', () => {
     vi.mocked(referenceApi.facilities).mockResolvedValue({ count: 1, items: [facility] })
     vi.mocked(referenceApi.facility).mockResolvedValue(facility)
     const wrapper = mountApp(); await flushPromises()
+    await openSpatial(wrapper)
     expect(wrapper.get('#facility-search').attributes('disabled')).toBeUndefined()
     expect(wrapper.get('[data-testid="run-coverage"]').attributes('disabled')).toBeDefined()
     expect(wrapper.get('[data-testid="run-optimization"]').attributes('disabled')).toBeDefined()
@@ -75,6 +81,7 @@ describe('decision workspace data modes', () => {
     const wrapper = mount(App, { attachTo: document.body, global: { stubs: { MapCanvas: true } } })
     await flushPromises()
     await wrapper.get('#data-mode').setValue('synthetic_demo'); await flushPromises()
+    await openSpatial(wrapper)
     await wrapper.findAll('.analysis-nav-grid button').find(b => b.text() === '昼夜对比')!.trigger('click')
     expect(wrapper.get('.integrated-analysis').isVisible()).toBe(true)
     expect(wrapper.get('[aria-label="地图分析区域"]').isVisible()).toBe(false)
@@ -88,8 +95,9 @@ describe('decision workspace data modes', () => {
     const wrapper = mountApp()
     await flushPromises()
     expect((wrapper.get('#data-mode').element as HTMLSelectElement).value).toBe('real_validated')
+    expect(wrapper.get('.overview-metrics').text()).toContain('—')
+    await openSpatial(wrapper)
     expect(wrapper.text()).toContain('真实数据待接入')
-    expect(wrapper.text()).toContain('待计算')
     expect(wrapper.text()).not.toContain('180')
     expect(api.getDataStatus).toHaveBeenCalledWith('real_validated')
   })
@@ -101,7 +109,8 @@ describe('decision workspace data modes', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('SYNTHETIC_TEST_ONLY')
     expect(wrapper.text()).toContain('合成测试数据')
-    expect(wrapper.text()).toContain('等待运行分析')
+    await openSpatial(wrapper)
+    expect(wrapper.text()).toContain('尚未运行分析')
     await wrapper.get('[data-testid="run-coverage"]').trigger('click')
     await flushPromises()
     expect(api.calculateCoverage).toHaveBeenCalledWith({ mode: 'synthetic_demo', time: '14:00', threshold_m: 3000 })
@@ -114,6 +123,7 @@ describe('decision workspace data modes', () => {
     await flushPromises()
     await wrapper.get('#data-mode').setValue('synthetic_demo')
     await flushPromises()
+    await openSpatial(wrapper)
     await wrapper.get('[data-testid="run-optimization"]').trigger('click')
     await flushPromises()
     expect(api.solveOptimization).toHaveBeenCalledWith({ mode: 'synthetic_demo', time: '21:00', threshold_m: 3000, k: 1 })

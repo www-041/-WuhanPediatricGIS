@@ -36,11 +36,16 @@ describe('reference map and analysis readiness', () => {
   it('loads real reference layers while analytical requests stay disabled', async () => {
     const wrapper = mount(MapCanvas, { props: { ...props, referenceReady: true, coverageActive: true } })
     await flushPromises()
-    expect(referenceApi.layer).toHaveBeenCalledTimes(4)
+    expect(referenceApi.layer).toHaveBeenCalledTimes(3)
     expect(api.getLayer).not.toHaveBeenCalled()
-    expect(maps[0].layers).toHaveLength(5)
+    expect(maps[0].layers).toHaveLength(4)
     expect(wrapper.findAll('.map-layer-switcher button').filter(b => b.attributes('disabled') === undefined)).toHaveLength(4)
     expect(wrapper.text()).toContain('人口网格为栅格像元')
+    const roads = wrapper.findAll('.map-layer-switcher button').find(button => button.text() === '道路网络')!
+    await roads.trigger('click'); await flushPromises()
+    expect(referenceApi.layer).toHaveBeenCalledWith('roads')
+    expect(maps[0].layers).toHaveLength(5)
+    expect(roads.attributes('aria-pressed')).toBe('true')
     wrapper.unmount()
   })
   it('shows Wuhan reference tiles without requesting unaccepted analytical layers', async () => {

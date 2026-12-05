@@ -394,4 +394,5 @@ def optimization_layer(payload: OptimizationRequest, request: Request):
     geometry, geometry_kind = _population_geometries(dataset)
     features = [_feature(geometry[row["grid_id"]], row, dataset.data_label) for row in _records(plan.by_grid)]
     return {**_collection(payload.mode, dataset, features), "geometry_source": geometry_kind,
-            "parameters": payload.model_dump(), "selected_facility_ids": plan.selected_facility_ids}
+            "parameters": payload.model_dump(), "selected_facility_ids": plan.selected_facility_ids,
+            "dataset_version": dataset.metadata.get("source_version") or dataset.metadata.get("study_area_version")}

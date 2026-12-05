@@ -203,6 +203,24 @@ def test_incomplete_network_fixture_is_not_ready_for_analysis(copy_fixture, tmp_
     assert result.json()["error"]["code"] == "SYNTHETIC_DATA_UNAVAILABLE"
 
 
+def test_validation_snapshot_is_invalidated_when_matrix_changes(copy_fixture, tmp_path):
+    client = make_client(copy_fixture, tmp_path)
+    url = "/api/data/status?mode=synthetic_demo"
+    assert client.get(url).json()["state"] == "ready"
+
+    path = copy_fixture / "distance_matrix.csv"
+    original = path.read_bytes()
+    path.write_bytes(b"\n".join(original.splitlines()[:-1]) + b"\n")
+    assert client.get(url).json()["state"] == "invalid"
+    response = client.post("/api/coverage/calculate", json={
+        "mode": "synthetic_demo", "time": "14:00", "threshold_m": 3000,
+    })
+    assert response.status_code == 503
+
+    path.write_bytes(original)
+    assert client.get(url).json()["state"] == "ready"
+
+
 def test_geojson_layer_path_cannot_escape_real_dataset(copy_fixture, tmp_path):
     import json
 

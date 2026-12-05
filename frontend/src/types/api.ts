@@ -102,6 +102,7 @@ export interface GeoJsonFeature {
 export interface GeoJsonCollection {
   type: 'FeatureCollection'
   mode?: DataMode
+  dataset_version?: string | null
   data_label: string
   is_synthetic: boolean
   features: GeoJsonFeature[]

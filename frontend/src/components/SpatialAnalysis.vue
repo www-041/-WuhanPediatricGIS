@@ -7,7 +7,7 @@ import type { AnalysisView, SpatialResult } from '../api/spatialAnalysis'
 import AnalysisMaps from './AnalysisMaps.vue'
 import ScenarioCharts from './charts/ScenarioCharts.vue'
 
-const props = defineProps<{ mode: DataMode; view: AnalysisView; reference?: ReferenceStatus | null }>()
+const props = withDefaults(defineProps<{ mode: DataMode; view: AnalysisView; active?: boolean; dataVersion?: string | null; reference?: ReferenceStatus | null }>(), { active: true })
 const emit = defineEmits<{ requestDemo: []; realLoaded: [] }>()
 const data = ref<SpatialResult | null>(null)
 const busy = ref(false)
@@ -18,12 +18,15 @@ const search = ref('')
 const importOpen = ref(false)
 const fileInputs = ref<Record<string, File>>({})
 let generation = 0
-watch(() => props.mode, () => {
+watch(() => [props.mode, props.dataVersion], () => {
   generation++
   data.value = null; error.value = ''; download.value = ''; selectedId.value = ''; fileInputs.value = {}; importOpen.value = false
   busy.value = false
-  if (props.mode === 'real_validated') loadReal()
+  if (props.mode === 'real_validated' && props.active !== false) loadReal()
 }, { immediate: true })
+watch(() => props.active, active => {
+  if (active && props.mode === 'real_validated' && !data.value) loadReal()
+})
 watch(() => props.view, () => { search.value = '' })
 const heading = computed(() => ({ daynight: '昼夜可达性对比', gaps: '夜间服务缺口', optimization: '优化前后对比' })[props.view])
 const fmt = (value: number | null | undefined) => value == null ? '—' : new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 }).format(value)
@@ -57,6 +60,7 @@ async function update(operation: () => Promise<SpatialResult>) {
     const result = await operation()
     if (current !== generation) return
     if (!matchesMode(result, mode)) throw new Error('成果模式与当前数据模式不一致，请选择对应模式和经过验收的成果。')
+    if (mode === 'real_validated' && props.dataVersion && result.version !== props.dataVersion) throw new Error('分析成果与当前数据版本不一致。')
     data.value = result; selectedId.value = ''; importOpen.value = false
     if (result.label === 'REAL_SOURCE_SCENARIO') emit('realLoaded')
   } catch (e) { if (current === generation) error.value = e instanceof Error ? e.message : '操作未完成' }

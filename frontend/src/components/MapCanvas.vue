@@ -11,8 +11,9 @@ import { fromLonLat } from 'ol/proj.js'
 import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style.js'
 import type { DataMode, Facility, ScenarioTime } from '../types/api'
 import { api } from '../api/client'
-import { referenceApi } from '../api/reference'
+import { loadRoads, referenceApi } from '../api/reference'
 import { createReferenceBasemap } from './referenceBasemap'
+import { statusColors } from '../api/spatialAnalysis'
 
 const props = defineProps<{
   mode: DataMode
@@ -23,6 +24,7 @@ const props = defineProps<{
   selectedFacilityIds: string[]
   focusedFacility?: Facility | null
   active?: boolean
+  dataVersion?: string | null
   referenceReady?: boolean
   referenceResearchZone?: boolean
   referenceDemandPoints?: boolean
@@ -30,9 +32,12 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ facilitySelected: [facilityId: string]; gridSelected: [properties: Record<string, unknown>] }>()
 
+const frame = ref<HTMLDivElement | null>(null)
 const target = ref<HTMLDivElement | null>(null)
 const layerMenu = ref<HTMLDetailsElement | null>(null)
 const mapMessage = ref('')
+const layerLoading = ref(false)
+const roadsLoading = ref(false)
 const baseMapFailed = ref(false)
 const loadedLayers = ref(new Set<string>())
 const layersVisible = reactive({
@@ -46,6 +51,7 @@ let focusLayer: VectorLayer<VectorSource> | undefined
 let currentMode: DataMode | undefined
 let layerGeneration = 0
 let analysisGeneration = 0
+let resizeObserver: ResizeObserver | undefined
 
 const layerNames = computed<Record<string, string>>(() => ({
   study_area: props.mode === 'synthetic_demo' ? '抽象范围'
@@ -82,18 +88,18 @@ function layerStyle(name: string) {
         const population = Number(attributes.pop_0_14)
         return populationStyles[population < 500 ? 0 : population < 1000 ? 1 : population < 2000 ? 2 : 3]
       }
-      const color = name === 'population' ? '#7892ac' : attributes.coverage_status === 'covered' ? '#1b9b84' : attributes.coverage_status === 'unknown' ? '#d99226' : '#c36c75'
+      const color = name === 'population' ? '#7892ac' : statusColors[String(attributes.coverage_status)] ?? '#adbac8'
       if (feature.getGeometry()?.getType().includes('Polygon')) {
         return new Style({ fill: new Fill({ color: color + 'a6' }), stroke: new Stroke({ color: '#fff', width: 1 }) })
       }
       return new Style({ image: new CircleStyle({ radius: name === 'coverage' ? 7 : 5, fill: new Fill({ color }), stroke: new Stroke({ color: '#fff', width: 1.5 }) }) })
     }
     const selected = name === 'selected' || attributes.selected === true
-    const available = attributes[props.time === '21:00' ? 'out21' : 'out14'] === '1'
+    const available = attributes[props.time === '21:00' ? 'out21' : 'out14']
     const label = (props.mode === 'synthetic_demo' || resolution < 9) && props.focusedFacility?.facility_id !== attributes.facility_id
       ? String(attributes.name || '') : ''
     return new Style({
-      image: new CircleStyle({ radius: selected ? 9 : 7, fill: new Fill({ color: selected ? '#e69a29' : available ? '#1d5f9f' : '#8493a5' }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
+      image: new CircleStyle({ radius: selected ? 8 : resolution < 15 ? 5.5 : 4, fill: new Fill({ color: selected ? '#e69a29' : available === '1' ? '#1d5f9f' : available === '0' ? '#8493a5' : '#b98235' }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
       text: new Text({ text: label, font: '600 12px Inter, "Microsoft YaHei", sans-serif', offsetY: -17, fill: new Fill({ color: '#16304f' }), stroke: new Stroke({ color: '#fff', width: 3 }) }),
     })
   }
@@ -105,7 +111,11 @@ function addGeoJsonLayer(name: string, payload: object, visible = true) {
     features: new GeoJSON().readFeatures(payload, { dataProjection: 'EPSG:4326', featureProjection: 'EPSG:3857' }),
   })
   const layer = new VectorLayer({ source, style: layerStyle(name), visible })
-  if (name === 'facilities' || name === 'selected') layer.setZIndex(name === 'selected' ? 7 : 6)
+  const order: Record<string, number> = {
+    roads: 1, study_area: 2, population: 3, research_zone: 4, coverage: 5,
+    population_points_layer: 6, access_lines: 7, access_points: 8, facilities: 9, selected: 10,
+  }
+  layer.setZIndex(order[name] ?? 1)
   layer.set('layerName', name)
   currentLayers[name] = layer
   loadedLayers.value = new Set([...loadedLayers.value, name])
@@ -121,6 +131,8 @@ async function refreshLayers() {
   map.getLayers().clear()
   focusLayer = undefined
   mapMessage.value = ''
+  layerLoading.value = false
+  roadsLoading.value = false
   baseMapFailed.value = false
   if (currentMode !== props.mode) {
     currentMode = props.mode
@@ -141,29 +153,35 @@ async function refreshLayers() {
     return
   }
 
-  const query = { mode: props.mode }
-  const getLayer = (name: string) => referenceOnly.value ? referenceApi.layer(name) : api.getLayer(name, query)
-  const names: (keyof typeof layersVisible)[] = ['study_area', 'roads', 'population', 'facilities']
+  const names: (keyof typeof layersVisible)[] = ['study_area', 'population', 'facilities']
+  if (props.mode === 'synthetic_demo' || layersVisible.roads) names.push('roads')
   const extras: (keyof typeof layersVisible)[] = []
   if (props.referenceResearchZone) extras.push('research_zone')
   if (props.referenceDemandPoints) extras.push('population_points_layer')
   if (props.referenceRoadAccess) extras.push('access_lines', 'access_points')
   const requestedLayers = [...names, ...extras]
-  const required = await Promise.allSettled([...names.map(getLayer), ...extras.map(referenceApi.layer)])
+  layerLoading.value = true
+  let fitted = false
+  await Promise.all(requestedLayers.map(async name => {
+    const fetchLayer = () => getBaseLayer(name, extras.includes(name))
+    try {
+      const result = await fetchLayer()
+      if (!map || generation !== layerGeneration) return
+      addGeoJsonLayer(name, result, layersVisible[name])
+      if (name === 'study_area' && !props.focusedFacility) {
+        fitted = true
+        fitToVisibleFeatures()
+      }
+    } catch {
+      if (generation === layerGeneration) mapMessage.value = '部分专题图层加载失败。'
+    }
+  }))
   if (!map || generation !== layerGeneration) return
-  requestedLayers.forEach((name, index) => {
-    const result = required[index]
-    if (result?.status === 'fulfilled') addGeoJsonLayer(name, result.value, layersVisible[name])
-  })
-  if (required.some((result) => result.status === 'rejected')) {
-    mapMessage.value = props.mode === 'synthetic_demo'
-      ? '部分抽象测试图层无法读取；现有机构和人口图层仍可使用。'
-      : '部分 GIS 图层尚未接入；地图操作仍可使用。'
-  }
+  layerLoading.value = false
   await refreshAnalysisLayers()
   if (generation !== layerGeneration) return
   if (props.focusedFacility) focusFacility()
-  else fitToVisibleFeatures()
+  else if (!fitted) fitToVisibleFeatures()
 }
 
 async function refreshAnalysisLayers() {
@@ -215,7 +233,40 @@ function fitToVisibleFeatures() {
   if (extent.every(Number.isFinite)) map.getView().fit(extent, { size, padding: [56, 44, 56, 44], maxZoom: 13, duration: 250 })
 }
 
+function getBaseLayer(name: string, extra = false) {
+  const useReference = referenceOnly.value || extra
+  const request = () => useReference ? referenceApi.layer(name) : api.getLayer(name, { mode: props.mode })
+  return name === 'roads' && props.dataVersion
+    ? loadRoads(`${props.mode}:${useReference}:${props.dataVersion}`, request)
+    : request()
+}
+
+async function showRoads() {
+  const generation = layerGeneration
+  roadsLoading.value = true
+  try {
+    const result = await getBaseLayer('roads')
+    if (!map || generation !== layerGeneration) return
+    layersVisible.roads = true
+    addGeoJsonLayer('roads', result)
+  } catch {
+    if (generation === layerGeneration) mapMessage.value = '道路图层加载失败。'
+  } finally {
+    if (generation === layerGeneration) roadsLoading.value = false
+  }
+}
+
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await frame.value?.requestFullscreen?.()
+  } catch {
+    mapMessage.value = '当前窗口无法进入全屏。'
+  }
+}
+
 function toggleLayer(name: keyof typeof layersVisible) {
+  if (name === 'roads' && !loadedLayers.value.has(name)) { void showRoads(); return }
   layersVisible[name] = !layersVisible[name]
   currentLayers[name]?.setVisible(layersVisible[name])
 }
@@ -264,6 +315,10 @@ onMounted(() => {
     layers: [],
     view: new View({ center: fromLonLat([2.5, 2]), zoom: 4, minZoom: 1, maxZoom: 19 }),
   })
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => map?.updateSize())
+    resizeObserver.observe(target.value)
+  }
   map.on('singleclick', (event) => {
     const feature = map?.forEachFeatureAtPixel(event.pixel, (candidate) => candidate, {
       hitTolerance: 4,
@@ -283,7 +338,7 @@ onMounted(() => {
 })
 
 watch(() => [props.mode, props.dataReady, props.referenceReady, props.referenceResearchZone,
-  props.referenceDemandPoints, props.referenceRoadAccess], () => void refreshLayers())
+  props.referenceDemandPoints, props.referenceRoadAccess, props.dataVersion], () => void refreshLayers())
 watch(() => props.active, async active => {
   if (active !== false) {
     await nextTick()
@@ -305,27 +360,44 @@ watch(layersVisible, () => {
 onBeforeUnmount(() => {
   ++layerGeneration
   ++analysisGeneration
+  resizeObserver?.disconnect()
   map?.setTarget(undefined)
+  map?.dispose?.()
   map = undefined
 })
 </script>
 
 <template>
-  <div class="map-frame">
+  <div ref="frame" class="map-frame" :aria-busy="layerLoading">
     <div ref="target" class="map-viewport" tabindex="0" role="application" aria-label="儿科医疗服务空间分析地图"></div>
+    <div class="map-commands" aria-label="地图视图工具">
+      <button type="button" @click="fitToVisibleFeatures">定位研究区</button>
+      <button type="button" @click="toggleFullscreen">全屏</button>
+    </div>
     <details v-show="loadedLayers.size" ref="layerMenu" class="map-layer-switcher" aria-label="地图图层控制">
       <summary class="map-tools-title">专题图层</summary>
-      <button v-for="(label, name) in layerNames" :key="name" type="button" :disabled="!loadedLayers.has(name)" :aria-pressed="loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible]" :class="{ active: loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible] }" @click="toggleLayer(name as keyof typeof layersVisible)">
-        <span class="layer-dot" :class="`layer-dot-${name}`"></span>{{ label }}
+      <button v-for="(label, name) in layerNames" :key="name" type="button" :disabled="name === 'roads' ? roadsLoading || (!dataReady && !referenceOnly) : !loadedLayers.has(name)" :aria-pressed="loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible]" :class="{ active: loadedLayers.has(name) && layersVisible[name as keyof typeof layersVisible] }" @click="toggleLayer(name as keyof typeof layersVisible)">
+        <span class="layer-dot" :class="`layer-dot-${name}`"></span>{{ name === 'roads' && roadsLoading ? '正在加载道路…' : label }}
       </button>
     </details>
     <div v-if="mode === 'synthetic_demo'" class="map-synthetic-note">抽象合成坐标 · 无真实底图 · 测试几何不参与距离计算</div>
-    <div v-if="loadedLayers.has('population') && (referenceOnly || (referenceDemandPoints && !coverageActive))" class="map-synthetic-note">
+    <div v-if="loadedLayers.has('population') && (referenceOnly || (referenceDemandPoints && !loadedLayers.has('coverage')))" class="map-synthetic-note">
       {{ referenceResearchZone ? 'B 组人口网格 · 含石洞街道飞地' : '真实来源图层 · 人口网格为栅格像元' }}<br />
       蓝色由浅至深：&lt;500 / 500–999 / 1000–1999 / ≥2000 人
       <template v-if="referenceOnly"><br />服务口径、研究区界及分析结果待核验</template>
     </div>
-    <div v-if="mapMessage" class="map-message">{{ mapMessage }}</div>
+    <div v-if="loadedLayers.has('coverage') && layersVisible.coverage" class="coverage-legend" aria-label="覆盖图例">
+      <span><i style="background:#1b9b84"></i>已覆盖</span>
+      <span><i style="background:#c36c75"></i>未覆盖</span>
+      <span><i style="background:#adbac8"></i>未知</span>
+    </div>
+    <div v-else-if="loadedLayers.has('facilities') && layersVisible.facilities" class="coverage-legend" aria-label="机构状态图例">
+      <span><i class="hospital-key" style="background:#1d5f9f"></i>开放</span>
+      <span><i class="hospital-key" style="background:#8493a5"></i>未开放</span>
+      <span><i class="hospital-key" style="background:#b98235"></i>未知</span>
+    </div>
+    <div v-if="mapMessage" class="map-message" role="status">{{ mapMessage }} <button type="button" @click="refreshLayers">重试</button></div>
+    <div v-if="layerLoading && !loadedLayers.size" class="basemap-warning" role="status">正在加载专题图层…</div>
     <div v-if="baseMapFailed" class="basemap-warning">部分在线底图加载失败，请检查网络；已载入的专题图层仍保留。</div>
   </div>
 </template>
@@ -336,4 +408,11 @@ onBeforeUnmount(() => {
 .layer-dot-population_points_layer { border-color: #a47826; background: #a47826; }
 .layer-dot-access_points { border-color: #237479; background: #237479; }
 .layer-dot-access_lines { border: 0; border-top: 2px dashed #237479; border-radius: 0; background: transparent; height: 0; width: 10px; }
+.map-commands { position: absolute; top: 8px; left: 46px; z-index: 4; display: flex; gap: 4px; }
+.map-commands button { padding: 0 8px; min-height: 30px; color: var(--text); background: var(--card); border: 1px solid var(--divider); border-radius: 6px; font-size: 12px; }
+.coverage-legend { position: absolute; bottom: 30px; left: 8px; display: flex; gap: 10px; padding: 6px 8px; border: 1px solid var(--divider); border-radius: 6px; background: var(--card); font-size: 12px; z-index: 4; }
+.coverage-legend span { display: inline-flex; gap: 4px; align-items: center; }
+.coverage-legend i { width: 9px; height: 9px; border-radius: 2px; }
+.coverage-legend .hospital-key { border-radius: 50%; }
+.map-synthetic-note + .coverage-legend { bottom: 76px; }
 </style>

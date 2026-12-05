@@ -3,6 +3,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from threading import Lock
 
 from wpgis.domain import Dataset, ValidationReport
 from wpgis.network_matrix import validate_distance_matrix
@@ -58,11 +59,43 @@ def is_accepted_real(dataset: Dataset, report: ValidationReport) -> bool:
 class DatasetService:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self._lock = Lock()
+        self._snapshots = {}
+
+    @staticmethod
+    def _input_signature(directory: Path) -> tuple:
+        signatures = []
+        for name in ("hospitals.csv", "population_points.csv", "distance_matrix.csv",
+                     "metadata.json", "network_metadata.json", "hospital_schedule.csv"):
+            path = directory / name
+            try:
+                stat = path.stat()
+                signatures.append((path.resolve(), stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+            except FileNotFoundError:
+                signatures.append(None)
+        return tuple(signatures)
+
+    def _snapshot(self, mode: str):
+        directory = self.directory_for(mode)
+        with self._lock:
+            signature = self._input_signature(directory)
+            previous = self._snapshots.get(mode)
+            if previous and previous[0] == signature:
+                return previous[1]
+            snapshot = self._inspect(mode)
+            if signature == self._input_signature(directory):
+                self._snapshots[mode] = (signature, snapshot)
+                return snapshot
+            raise DatasetUnavailable("DATA_CHANGED", "数据文件正在更新，请稍后重试。", 409)
 
     def directory_for(self, mode: str) -> Path:
         return self.settings.synthetic_data_dir if mode == "synthetic_demo" else self.settings.real_data_dir
 
     def inspect(self, mode: str) -> dict[str, Any]:
+        status, _, _ = self._snapshot(mode)
+        return status
+
+    def _inspect(self, mode: str):
         directory = self.directory_for(mode)
         files = {
             "hospitals": directory / "hospitals.csv",
@@ -82,13 +115,13 @@ class DatasetService:
             "layer_files": self._layer_status(directory, mode),
         }
         if not all(available.values()):
-            return base
+            return base, None, None
         try:
             dataset = load_dataset(directory)
             report = validate_dataset(dataset)
         except Exception as exc:
             base.update(state="invalid", message_zh="数据文件无法读取，请检查格式与编码", validation_error=str(exc))
-            return base
+            return base, None, None
         base["data_label"] = dataset.data_label
         base["dataset_version"] = dataset.metadata.get("source_version") or dataset.metadata.get("study_area_version")
         base["validation"] = report.to_dict()
@@ -98,18 +131,14 @@ class DatasetService:
         else:
             ready = is_accepted_real(dataset, report)
             base.update(state="ready" if ready else "pending", message_zh="正式数据已验收" if ready else "真实数据待接入或尚未完成验收")
-        return base
+        return base, dataset, report
 
     def load(self, mode: str) -> tuple[Dataset, ValidationReport]:
-        status = self.inspect(mode)
-        if status["state"] != "ready":
+        status, dataset, report = self._snapshot(mode)
+        if status["state"] != "ready" or dataset is None or report is None:
             if mode == "real_validated":
                 raise DatasetUnavailable("REAL_DATA_NOT_ACCEPTED", "真实数据待接入或尚未通过完整验收，正式分析暂不可用。")
             raise DatasetUnavailable("SYNTHETIC_DATA_UNAVAILABLE", "合成演示数据不可用或未通过校验。", 503)
-        dataset = load_dataset(self.directory_for(mode))
-        report = validate_dataset(dataset)
-        if mode == "real_validated" and not is_accepted_real(dataset, report):
-            raise DatasetUnavailable("REAL_DATA_NOT_ACCEPTED", "数据版本或验收状态已改变。")
         return dataset, report
 
     def geojson_layer(self, mode: str, layer_name: str) -> dict[str, Any]:

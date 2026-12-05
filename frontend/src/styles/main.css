@@ -1,5 +1,5 @@
 :root {
-  font-family: 'DM Sans', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
+  font-family: 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
   color: var(--ink);
   background: var(--bg);
   font-synthesis: none;
@@ -10,29 +10,29 @@
   --navy-2: #205263;
   --blue: #27638e;
   --blue-soft: #edf6fd;
-  --ink: #233b29;
-  --muted: #50644f;
-  --line: #dce8d4;
-  --panel: #fdfefa;
+  --ink: #202b24;
+  --muted: #66736b;
+  --line: #dfe5db;
+  --panel: #ffffff;
   --green: #38633b;
   --amber: #80591e;
   /* ---- Bento 色彩 ---- */
-  --bg: #f4f8ef;
+  --bg: #f5f6f2;
   --card: var(--panel);
-  --surface-soft: #edf4e8;
-  --nav-bg: #e6f1dd;
+  --surface-soft: #f0f2ed;
+  --nav-bg: #e9eee5;
   --nav-text: var(--ink);
   --nav-muted: var(--muted);
-  --nav-border: #cedfc4;
-  --nav-selection: #d4e8c7;
-  --primary: #d8ebc9;
+  --nav-border: #dfe5db;
+  --nav-selection: #dfe9db;
+  --primary: #dfe9db;
   --primary-strong: #b6d49e;
-  --primary-soft: #edf6e6;
-  --spring-highlight: #d4ee88;
-  --action: #38683f;
-  --action-hover: #2c5332;
+  --primary-soft: #e8eee3;
+  --spring-highlight: #dfe9db;
+  --action: #365f45;
+  --action-hover: #294b36;
   --action-text: #fff;
-  --focus-ring: #286c9e;
+  --focus-ring: #365f45;
   --accent-blue: #e0eef9;
   --accent-yellow: #fff0b9;
   --accent-green: #e2f1d6;
@@ -62,7 +62,7 @@
   /* ---- 圆角 / 间距 / 阴影 / 字号 ---- */
   --radius-sm: 10px;
   --radius-md: 14px;
-  --radius-lg: 20px;
+  --radius-lg: 10px;
   --radius-xl: 24px;
   --gap-sm: 8px;
   --gap-md: 16px;
