@@ -22,7 +22,7 @@ export interface SpatialResult {
   coverage: Record<'14:00' | '21:00', Pick<CoverageSummary, 'total_population' | 'covered_population' | 'uncovered_population' | 'unknown_population'>>
   optimization: Pick<OptimizationResponse['summary'], 'baseline_population' | 'optimized_population' | 'newly_covered_population'> | null
   optimization_trend?: OptimizationTrendPoint[]
-  grids: AnalysisGrid[]; selected_facilities: { id: string; name?: string; coordinates: Point }[]
+  grids: AnalysisGrid[]; selected_facilities: { id: string; name?: string; district?: string; coordinates: Point }[]
   map_crs?: string
   scenario_scope?: {
     title: string; included_facility_count: number; excluded_facility_count: number; source_facility_count: number

@@ -3,8 +3,9 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { api, ApiError } from '../api/client'
 import type { ComparisonResponse, DataMode, OptimizationLayer, OptimizationResponse } from '../types/api'
 import OptimizationMaps from '../components/OptimizationMaps.vue'
+import TrendChart from '../components/charts/TrendChart.vue'
 
-const props = defineProps<{ mode: DataMode; isReady: boolean; dataVersion?: string | null; trialReady?: boolean }>()
+const props = defineProps<{ mode: DataMode; isReady: boolean; dataVersion?: string | null; boundaryVersion?: string; trialReady?: boolean }>()
 const emit = defineEmits<{ openTrial: [] }>()
 
 const threshold = ref(3000)
@@ -18,6 +19,7 @@ const optimization = ref<OptimizationResponse | null>(null)
 const layer = ref<OptimizationLayer | null>(null)
 const compare = ref<ComparisonResponse | null>(null)
 const focusedId = ref('')
+const camera = ref<{ center: number[]; resolution: number } | null>(null)
 const thresholds = [3000, 5000]
 const kValues = [0, 1, 3, 5]
 const number = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 })
@@ -39,6 +41,10 @@ const scenarioRows = computed(() => {
     return { k: row.k, rate: row.summary.optimized_rate, gain, incremental, feasible: true }
   })
 })
+const trend = computed(() => (compare.value?.scenarios ?? []).flatMap(row =>
+  row.analysis === 'optimization' && row.status === 'complete' && row.summary.optimized_rate != null
+    ? [{ k: row.k, population: row.summary.optimized_population, rate: row.summary.optimized_rate }] : [],
+))
 const features = computed(() => {
   const grids = new Map(optimization.value?.by_grid.map(grid => [grid.grid_id, grid]))
   return layer.value?.features.flatMap(feature => {
@@ -107,6 +113,7 @@ async function run() {
 }
 watch(() => [props.mode, props.dataVersion, props.isReady], () => {
   clearResult()
+  camera.value = null
   if (props.mode !== 'real_validated' || !props.isReady || !props.dataVersion || props.dataVersion === defaultVersion) return
   defaultVersion = props.dataVersion
   if (threshold.value === 3000 && k.value === 1) void run()
@@ -141,18 +148,19 @@ onBeforeUnmount(() => { ++generation })
     </section>
 
     <section class="optimization-card">
-      <div class="card-heading"><h2>优化前后空间对比</h2><span>{{ threshold / 1000 }} km · K={{ k }}</span></div>
+      <div class="card-heading"><h2>优化前后空间对比</h2><span v-if="optimization?.selected_facilities.length">推荐 {{ optimization.selected_facilities[0]?.name }}<template v-if="optimization.selected_facilities.length > 1"> 等 {{ optimization.selected_facilities.length }} 家</template></span><span>{{ threshold / 1000 }} km · K={{ k }}</span></div>
       <OptimizationMaps v-if="optimization && layer" :features="features" :selected-facilities="optimization.selected_facilities"
-        :focus-id="focusedId" :mode="mode" time="21:00" @select="focusedId = $event" />
+        :focus-id="focusedId" :boundary-version="boundaryVersion" :camera="camera" :mode="mode" time="21:00" @camera="camera = $event" @select="focusedId = $event" />
       <p v-else class="map-state" role="status">{{ busy ? '正在载入优化地图…' : error || layerError || (isReady ? '尚未求解' : '正式数据待接入') }}</p>
       <p v-if="(error || layerError) && layer" class="optimization-error" role="alert">{{ error || layerError }}</p>
     </section>
 
     <div class="optimization-detail">
       <section class="optimization-card">
-        <div class="card-heading"><h2>不同 K 值收益</h2><span>{{ threshold / 1000 }} km</span></div>
+        <div class="card-heading"><h2>不同 K 值收益</h2><span>{{ threshold / 1000 }} km · 人口估计值</span></div>
+        <TrendChart v-if="trend.length" :points="trend" :active="k" />
         <table v-if="scenarioRows.length">
-          <thead><tr><th scope="col">K</th><th scope="col">覆盖率</th><th scope="col">新增人口</th><th scope="col">较上一方案（人）</th></tr></thead>
+          <thead><tr><th scope="col">K</th><th scope="col">覆盖率</th><th scope="col">累计新增（人）</th><th scope="col">较上一方案（人）</th></tr></thead>
           <tbody><tr v-for="row in scenarioRows" :key="row.k" :class="{ current: k === row.k }">
             <th scope="row">{{ row.k }}</th><td><span class="rate-cell"><span v-if="row.rate != null" class="rate-track" aria-hidden="true"><i :style="{ width: row.rate + '%' }" /></span>{{ row.feasible ? pct(row.rate) : '不可行' }}</span></td><td>{{ fmt(row.gain) }}</td><td>{{ fmt(row.incremental) }}</td>
           </tr></tbody>

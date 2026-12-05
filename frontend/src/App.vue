@@ -9,7 +9,7 @@ import OverviewView from './views/OverviewView.vue'
 import OptimizationView from './views/OptimizationView.vue'
 import ResearchGalleryView from './views/ResearchGalleryView.vue'
 import type { PageId } from './types/nav'
-import type { AnalysisView } from './api/spatialAnalysis'
+import type { AnalysisView, SpatialResult } from './api/spatialAnalysis'
 import { api, ApiError } from './api/client'
 import { referenceApi } from './api/reference'
 import { matchFacilities } from './api/facilitySearch'
@@ -19,6 +19,7 @@ import type { CoverageResponse, CoverageSummary, DataMode, DataStatus, Facility,
 const mode = ref<DataMode>('real_validated')
 const status = ref<DataStatus>({ mode: 'real_validated', state: 'pending', data_label: 'UNVERIFIED_DATA', is_synthetic: false, message_zh: '正在检查正式数据状态', files: {}, layer_files: {} })
 const detailsDialog = ref<HTMLDialogElement | null>(null)
+const analysisSource = ref<Pick<SpatialResult, 'version' | 'label' | 'scenario_scope'> | null>(null)
 const time = ref<ScenarioTime>('14:00')
 const threshold = ref(3000)
 const k = ref(1)
@@ -75,6 +76,8 @@ const pageTitle = computed(() => ({
   overview: '研究概览', spatial: '空间可达性分析', optimization: '资源配置优化', gallery: '研究成果',
 }[activePage.value]))
 const dataVersion = computed(() => (status.value.mode === mode.value ? status.value.dataset_version : null) ?? (referenceReady.value ? reference.value?.dataset_version : null))
+const currentAnalysisSource = computed(() => mode.value === 'real_validated'
+  && analysisSource.value?.version === dataVersion.value ? analysisSource.value : null)
 const verifiedFileCount = computed(() => Object.values(status.value.files).filter(Boolean).length)
 
 const coverageStatusNames: Record<string, string> = { covered: '已覆盖', uncovered: '未覆盖', unknown: '未知' }
@@ -292,7 +295,7 @@ function formatNumber(value: number | null | undefined) {
 }
 
 function formatPercent(value: CoverageSummary['coverage_rate'] | number | undefined) {
-  return value == null ? '待计算' : `${Number(value).toFixed(1)}%`
+  return value == null ? '待计算' : `${Number(value).toFixed(2)}%`
 }
 
 watch(mode, () => void applyModeChange(), { flush: 'sync' })
@@ -389,7 +392,7 @@ onMounted(() => void loadPageData())
                 <div v-else class="facility-list">
                   <button v-for="facility in facilities" :key="facility.facility_id" type="button" class="facility-row" :class="{ selected: selectedFacility?.facility_id === facility.facility_id }" @click="selectFacility(facility.facility_id, true)">
                     <span class="facility-marker" :data-state="facility.currently_available === true ? 'open' : facility.currently_available === false ? 'closed' : 'unknown'"></span>
-                    <span class="facility-copy"><strong>{{ facility.name }}</strong><small>{{ facility.district || '行政区待补充' }} · {{ facility.facility_id }}</small></span>
+                    <span class="facility-copy"><strong :title="facility.name">{{ facility.name }}</strong><small>{{ facility.district || '行政区待补充' }} · {{ facility.facility_id }}</small></span>
                     <span class="row-chevron">›</span>
                   </button>
                 </div>
@@ -419,8 +422,11 @@ onMounted(() => void loadPageData())
                 <template v-else-if="coverage">
                   <div class="result-scenario"><span>工作日 {{ coverage.summary.scenario_time }} · 阈值 {{ formatNumber(coverage.summary.threshold_m) }} 米</span><span class="complete-pill">{{ coverage.status === 'complete' ? '关系完整' : '有未知项' }}</span></div>
                   <div class="metric-card primary-metric"><span>人口覆盖率</span><strong>{{ formatPercent(coverage.summary.coverage_rate) }}</strong><div class="coverage-bar"><i :style="{ width: `${coverage.summary.coverage_rate ?? 0}%` }"></i></div></div>
-                  <div class="metric-grid"><div class="metric-card"><span>已覆盖儿童人口</span><strong>{{ formatNumber(coverage.summary.covered_population) }}<small>人</small></strong></div><div class="metric-card"><span>未覆盖儿童人口</span><strong>{{ formatNumber(coverage.summary.uncovered_population) }}<small>人</small></strong></div></div>
-                  <div class="total-population">总儿童人口 <strong>{{ formatNumber(coverage.summary.total_population) }} 人</strong></div>
+                  <dl class="coverage-totals">
+                    <div><dt>覆盖人口</dt><dd>{{ formatNumber(coverage.summary.covered_population) }} 人</dd></div>
+                    <div><dt>未覆盖人口</dt><dd>{{ formatNumber(coverage.summary.uncovered_population) }} 人</dd></div>
+                    <div><dt>总人口</dt><dd>{{ formatNumber(coverage.summary.total_population) }} 人</dd></div>
+                  </dl>
                   <p v-if="coverage.summary.unknown_population" class="result-note warning-note">另有 {{ formatNumber(coverage.summary.unknown_population) }} 人对应的覆盖关系未知，结果不完整。</p>
                 </template>
 
@@ -473,7 +479,7 @@ onMounted(() => void loadPageData())
           <div v-show="analysisView !== 'browse'" class="spatial-full">
             <SpatialAnalysis :active="analysisView !== 'browse'" :data-version="dataVersion" :mode="mode" :view="analysisView === 'browse' ? 'daynight' : analysisView"
               :reference="referenceReady ? reference : null"
-              @request-demo="mode = 'synthetic_demo'" @real-loaded="realAnalysisReady = true" />
+              @source-changed="analysisSource = $event" @open-optimization="navigate('optimization')" @request-demo="mode = 'synthetic_demo'" @real-loaded="realAnalysisReady = true" />
           </div>
         </template>
 
@@ -485,7 +491,7 @@ onMounted(() => void loadPageData())
         />
 
         <!-- ==================== PAGE 03 资源配置优化 ==================== -->
-        <OptimizationView v-else-if="activePage === 'optimization'" :key="mode" :mode="mode" :is-ready="isReady" :data-version="dataVersion"
+        <OptimizationView v-else-if="activePage === 'optimization'" :key="mode" :mode="mode" :is-ready="isReady" :data-version="dataVersion" :boundary-version="referenceReady ? reference?.dataset_version : undefined"
           :trial-ready="realAnalysisReady && mode === 'real_validated'" @open-trial="openTrial('optimization')" />
 
         <!-- ==================== PAGE 04 研究成果 ==================== -->
@@ -507,9 +513,24 @@ onMounted(() => void loadPageData())
             <h3>数据来源与范围</h3>
             <p>武昌区（含石洞街道飞地）及 5 公里路网外扩范围。医疗机构名录及普通儿科门诊时段来自供给组台账，儿童人口来自 WorldPop 年龄栅格，机动车道路来自 OpenStreetMap，行政边界来自研究区交付。</p>
             <h3>分析方法</h3>
-            <p>工作日 14:00 与 21:00 普通儿科门诊采用人口加权覆盖评价，夜间延时配置采用 MCLP 最大覆盖模型。Python 计算有向路网 OD，并用 MapGIS 抽样路径交叉核验。图件按交付清单标注来源。</p>
+            <p>工作日 14:00 与 21:00 普通儿科门诊采用人口加权覆盖评价，夜间延时配置采用 MCLP 最大覆盖模型。图件按交付清单标注来源。</p>
             <h3>研究局限</h3>
             <p>采用路网净距离，接入段单列。结果表示潜在服务覆盖，未充分纳入机构容量、实时拥堵与分龄收治资格；推荐机构须另行核实运营可行性。</p>
+            <details class="technical-provenance">
+              <summary>技术详情与数据溯源</summary>
+              <dl>
+                <div><dt>OD 计算</dt><dd>交付元数据记载为 Python 有向 Dijkstra（NetworkX）。源码归档包含 <code>rebuild_matrix_v20261202.py</code>。</dd></div>
+                <div><dt>道路接入</dt><dd>人口需求点与机构按弧段垂足接入机动车路网。该版矩阵为路网净距离，两端接入段单列。</dd></div>
+                <div><dt>道路范围</dt><dd>模型使用交付范围内的道路。裁剪可能切断经研究区外绕行的路线，尤其是边缘位置和单向道路。</dd></div>
+                <div><dt>核验与验收</dt><dd>MapGIS 抽样路径用于交叉核验。正式模式按交付包内验收元信息、距离矩阵核验材料和系统校验结果启用。</dd></div>
+                <div v-if="currentAnalysisSource"><dt>当前空间成果</dt><dd>{{ currentAnalysisSource.label }} · {{ currentAnalysisSource.version }}</dd></div>
+                <div v-if="currentAnalysisSource?.scenario_scope"><dt>试算范围</dt><dd>纳入 {{ currentAnalysisSource.scenario_scope.included_facility_count }} 家机构，{{ currentAnalysisSource.scenario_scope.excluded_facility_count }} 家待核验机构未纳入。</dd></div>
+              </dl>
+              <details v-if="currentAnalysisSource?.scenario_scope" class="source-excerpt">
+                <summary>查看当前成果原始溯源资料</summary>
+                <pre>{{ [currentAnalysisSource.scenario_scope.method, ...currentAnalysisSource.scenario_scope.limitations].filter(Boolean).join('\n\n') }}</pre>
+              </details>
+            </details>
           </template>
           <p v-else>合成夹具与抽象地图仅用于验证计算和界面。</p>
         </div>
@@ -589,13 +610,7 @@ onMounted(() => void loadPageData())
 .map-tool-btn:hover { transform: translateY(-1px); box-shadow: var(--shadow-md); }
 .dashboard-map :deep(.map-layer-switcher) { top: 8px; right: 8px; }
 
-.spatial-full { flex: 1; min-height: 0; display: flex; padding: 18px; }
-.spatial-full :deep(.integrated-analysis) { flex: 1; min-width: 0; grid-column: auto; }
-.spatial-full :deep(.spatial-main), .spatial-full :deep(.spatial-summary) { border: 1px solid var(--card-border); border-radius: var(--radius-lg); background: var(--card); }
-.spatial-full :deep(.primary-metric) { background: var(--card); }
-.spatial-full :deep(.metric-grid .metric-card:nth-child(1)) { background: var(--card); }
-.spatial-full :deep(.metric-grid .metric-card:nth-child(2)) { background: var(--card); }
-.spatial-full :deep(.source-scenario-label) { border: 0; border-radius: 12px; background: var(--primary-soft); color: var(--on-accent); font-size: 12px; }
+.spatial-full { flex: 1; min-height: 0; display: flex; padding: 12px 20px; }
 
 @media (max-width: 1100px) {
   .app-frame { flex-direction: column; }
@@ -615,4 +630,9 @@ onMounted(() => void loadPageData())
 .data-dialog dl { margin: 0; }
 .data-dialog dl div { display: grid; grid-template-columns: 10em 1fr; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--divider); }
 .data-dialog dd { margin: 0; overflow-wrap: anywhere; }
+.coverage-totals { margin: 8px 0 0; font-size: 13px; }.coverage-totals div { display: flex; justify-content: space-between; gap: 6px; padding: 7px 0; border-bottom: 1px solid var(--divider); }.coverage-totals dd { margin: 0; font-weight: 650; white-space: nowrap; font-variant-numeric: tabular-nums; }.coverage-totals dt { white-space: nowrap; }
+.technical-provenance { margin-top: 14px; padding: 8px 10px; border: 1px solid var(--divider); border-radius: 8px; }
+.technical-provenance summary { cursor: pointer; font-weight: 650; }
+.source-excerpt { margin: 8px 0 0; }
+.source-excerpt pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; padding: 10px; background: var(--surface-soft); font: inherit; }
 </style>

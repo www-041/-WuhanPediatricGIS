@@ -110,8 +110,10 @@ class Workspace:
         if result['selected_ids']:
             ft = Transformer.from_crs(result['config']['facilities']['crs'], display_crs, always_xy=True)
             layer = json.loads(result['paths']['facilities'].read_text(encoding='utf-8-sig'))
-            names = {f['properties']['facility_id']: f['properties'].get('name', '') for f in layer['features']}
-            selected = [{'id': fid, 'name': names.get(fid, ''), 'coordinates': list(transform(result['facility_geometries'][fid], ft.transform, interleaved=False).coords)[0]}
+            details = {f['properties']['facility_id']: f['properties'] for f in layer['features']}
+            selected = [{'id': fid, 'name': details.get(fid, {}).get('name', ''),
+                         'district': details.get(fid, {}).get('district') or '',
+                         'coordinates': list(transform(result['facility_geometries'][fid], ft.transform, interleaved=False).coords)[0]}
                         for fid in result['selected_ids']]
         region_tf = Transformer.from_crs(gaps['crs'], display_crs, always_xy=True)
         scenarios = result['data']['scenarios']

@@ -47,7 +47,7 @@ function select(id: string) {
         <MapCanvas :mode="mode" :data-ready="isReady" :data-version="status.dataset_version ?? reference?.dataset_version" :reference-ready="referenceReady"
           time="14:00" :threshold="3000" :reference-research-zone="Boolean(reference?.counts.research_zone)"
           :reference-demand-points="Boolean(reference?.counts.population_points_layer)" :reference-road-access="Boolean(reference?.counts.access_points && reference?.counts.access_lines)"
-          :coverage-active="false" :selected-facility-ids="[]" :focused-facility="focused" @facility-selected="select" />
+          :scroll-zoom="false" :coverage-active="false" :selected-facility-ids="[]" :focused-facility="focused" @facility-selected="select" />
         <div v-if="focused" class="overview-detail">
           <button type="button" aria-label="关闭机构详情" @click="focused = null">×</button>
           <strong>{{ focused.name }}</strong>

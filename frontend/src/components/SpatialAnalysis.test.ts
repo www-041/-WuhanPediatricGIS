@@ -48,6 +48,16 @@ describe('integrated spatial analysis', () => {
     expect(wrapper.get('.spatial-selection').text()).toContain('G003')
     expect(wrapper.get('.spatial-selection').text()).toContain('60')
   })
+  it('keeps grid detail folded and filters by grid ID before selection', async () => {
+    const wrapper = await demo()
+    const disclosure = wrapper.get('.grid-disclosure')
+    expect(disclosure.attributes('open')).toBeUndefined()
+    expect(disclosure.get('summary').text()).toBe('网格明细（5）')
+    await disclosure.get('input').setValue('G003')
+    expect(disclosure.findAll('tbody button').map(button => button.text())).toEqual(['G003'])
+    await disclosure.get('tbody button').trigger('click')
+    expect(wrapper.get('.spatial-selection').text()).toContain('G003')
+  })
   it('shows gap ranking, preserves unknown population and filters regions', async () => {
     const data = result(); data.region_summary.unknown_population = 9
     vi.mocked(spatialApi.demo).mockResolvedValue(data)
@@ -68,11 +78,26 @@ describe('integrated spatial analysis', () => {
   it('preserves valid controls and results when a scenario request fails', async () => {
     const wrapper = await demo('optimization')
     vi.mocked(spatialApi.select).mockRejectedValue(new Error('结果已在另一页面变更'))
-    await wrapper.get('select[aria-label="综合分析K值"]').setValue('0')
+    const options = wrapper.get('[aria-label="综合分析K值"]').findAll('button')
+    await options.find(button => button.text() === 'K=0')!.trigger('click')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('另一页面')
-    expect((wrapper.get('select[aria-label="综合分析K值"]').element as HTMLSelectElement).value).toBe('1')
-    expect(wrapper.get('.spatial-summary').text()).toContain('优化后覆盖人口280')
+    expect(options.find(button => button.text() === 'K=1')!.attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('.spatial-summary').text()).toContain('优化覆盖率93.33%')
+    expect(wrapper.get('.interpretation').text()).toContain('较夜间基线累计新增覆盖约 100 人')
+  })
+  it('updates interpretation and recommendations together when K returns to the baseline', async () => {
+    const wrapper = await demo('optimization')
+    expect(wrapper.get('.recommendations').text()).toContain('H002')
+    vi.mocked(spatialApi.select).mockResolvedValue({
+      ...result(), k: 0, selected_facilities: [],
+      optimization: { baseline_population: 180, optimized_population: 180, newly_covered_population: 0 },
+    })
+    await wrapper.get('[aria-label="综合分析K值"]').findAll('button').find(button => button.text() === 'K=0')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.interpretation').text()).toContain('K=0 夜间现状基线')
+    expect(wrapper.get('.recommendations').text()).not.toContain('H002')
+    expect(wrapper.get('.spatial-summary').text()).toContain('优化覆盖率60.00%')
   })
   it('does not display a delayed synthetic response after switching to formal mode', async () => {
     let resolve!: (data: SpatialResult) => void
@@ -126,7 +151,7 @@ describe('integrated spatial analysis', () => {
     expect(matchesMode(result(), 'real_validated')).toBe(false)
     expect(matchesMode({ ...result(), mode: 'review', label: 'REAL_VALIDATED' }, 'real_validated')).toBe(false)
   })
-  it('loads real-source results automatically and keeps their scope visible', async () => {
+  it('labels real-source results and routes technical scope out of the analysis details', async () => {
     const real = { ...result(), mode: 'review', label: 'REAL_SOURCE_SCENARIO', scenario_scope: { title: '真实数据试算', included_facility_count: 127, excluded_facility_count: 20, method: '最近道路投影', limitations: ['20家时段未知机构未纳入本情景'], large_access_gap_count: 44 } } as SpatialResult
     real.selected_facilities = [{ id: 'WH082', name: '示例源机构', coordinates: [12730000, 3570000] }]
     vi.mocked(spatialApi.real).mockResolvedValue(real)
@@ -135,8 +160,13 @@ describe('integrated spatial analysis', () => {
     expect(spatialApi.real).toHaveBeenCalledOnce()
     expect(spatialApi.demo).not.toHaveBeenCalled()
     expect(wrapper.find('[data-testid="real-maps"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('127家时段明确机构')
-    expect(wrapper.text()).toContain('20家时段未知机构')
+    expect(wrapper.get('.source-scenario-label').text()).toBe('真实数据试算')
+    expect(wrapper.get('.analysis-detail-body').text()).not.toContain('最近道路投影')
+    expect(wrapper.get('.analysis-detail-body').text()).not.toContain('20家时段未知机构')
+    expect(wrapper.emitted('sourceChanged')?.at(-1)?.[0]).toMatchObject({
+      version: real.version, label: 'REAL_SOURCE_SCENARIO',
+      scenario_scope: { included_facility_count: 127, excluded_facility_count: 20, method: '最近道路投影' },
+    })
     expect(wrapper.text()).toContain('示例源机构（WH082）')
     expect(wrapper.text()).not.toContain('使用已验收模型成果')
     expect(wrapper.emitted('realLoaded')).toHaveLength(1)

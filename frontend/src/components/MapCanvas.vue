@@ -2,6 +2,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import Map from 'ol/Map.js'
 import View from 'ol/View.js'
+import MouseWheelZoom from 'ol/interaction/MouseWheelZoom.js'
+import { defaults as interactions } from 'ol/interaction/defaults.js'
+import { platformModifierKeyOnly } from 'ol/events/condition.js'
+import MapLocation from './MapLocation.vue'
+import { fitShared, researchExtents, type ResearchExtents, type ResearchLocation } from './researchMap'
 import VectorLayer from 'ol/layer/Vector.js'
 import VectorSource from 'ol/source/Vector.js'
 import GeoJSON from 'ol/format/GeoJSON.js'
@@ -24,6 +29,7 @@ const props = defineProps<{
   selectedFacilityIds: string[]
   focusedFacility?: Facility | null
   active?: boolean
+  scrollZoom?: boolean
   dataVersion?: string | null
   referenceReady?: boolean
   referenceResearchZone?: boolean
@@ -37,6 +43,8 @@ const target = ref<HTMLDivElement | null>(null)
 const layerMenu = ref<HTMLDetailsElement | null>(null)
 const mapMessage = ref('')
 const layerLoading = ref(false)
+const extents = ref<ResearchExtents | null>(null)
+const location = ref<ResearchLocation>('main')
 const roadsLoading = ref(false)
 const baseMapFailed = ref(false)
 const loadedLayers = ref(new Set<string>())
@@ -72,7 +80,15 @@ const accessPointStyle = new Style({ image: new CircleStyle({ radius: 4, fill: n
   stroke: new Stroke({ color: '#fff', width: 1.5 }) }) })
 const accessLineStyle = new Style({ stroke: new Stroke({ color: '#237479', width: 1.8, lineDash: [4, 3] }) })
 const demoRoadStyle = new Style({ stroke: new Stroke({ color: '#9aa9ba', width: 2, lineDash: [5, 5] }) })
-const populationStyles = ['rgba(174,207,232,.32)','rgba(120,174,215,.42)','rgba(65,128,181,.48)','rgba(28,85,136,.57)'].map(color => new Style({ fill: new Fill({ color }), stroke: new Stroke({ color: 'rgba(66,112,151,.45)', width: .8 }) }))
+const populationStops = [
+  { label: '少于 500 人', color: 'rgba(174,207,232,.32)' },
+  { label: '500–999 人', color: 'rgba(120,174,215,.42)' },
+  { label: '1,000–1,999 人', color: 'rgba(65,128,181,.48)' },
+  { label: '2,000 人及以上', color: 'rgba(28,85,136,.57)' },
+]
+const populationStyles = populationStops.map(({ color }) => new Style({ fill: new Fill({ color }), stroke: new Stroke({ color: 'rgba(66,112,151,.45)', width: .8 }) }))
+const showPopulationLegend = computed(() => props.mode === 'real_validated' && layersVisible.population && loadedLayers.value.has('population')
+  && !(layersVisible.coverage && loadedLayers.value.has('coverage')))
 
 function layerStyle(name: string) {
   return (feature: import('ol/Feature.js').FeatureLike, resolution: number) => {
@@ -135,6 +151,8 @@ async function refreshLayers() {
   roadsLoading.value = false
   baseMapFailed.value = false
   if (currentMode !== props.mode) {
+    extents.value = null
+    location.value = 'main'
     currentMode = props.mode
     layersVisible.roads = props.mode === 'synthetic_demo'
     map.getView().setCenter(fromLonLat(props.mode === 'real_validated' ? [114.35, 30.55] : [2.5, 2]))
@@ -168,9 +186,13 @@ async function refreshLayers() {
       const result = await fetchLayer()
       if (!map || generation !== layerGeneration) return
       addGeoJsonLayer(name, result, layersVisible[name])
-      if (name === 'study_area' && !props.focusedFacility) {
-        fitted = true
-        fitToVisibleFeatures()
+      if (name === 'study_area') {
+        extents.value = props.mode === 'real_validated'
+          ? researchExtents(currentLayers.study_area?.getSource()?.getFeatures() ?? []) : null
+        if (!props.focusedFacility) {
+          fitted = true
+          fitToVisibleFeatures()
+        }
       }
     } catch {
       if (generation === layerGeneration) mapMessage.value = '部分专题图层加载失败。'
@@ -220,6 +242,7 @@ async function refreshAnalysisLayers() {
 
 function fitToVisibleFeatures() {
   if (!map || props.active === false) return
+  if (fitShared(map.getView(), [map], extents.value?.[location.value], 250)) return
   const size = map.getSize()
   if (!size || size[0] <= 0 || size[1] <= 0) return
   const layers = currentLayers.study_area ? [currentLayers.study_area] : Object.values(currentLayers).filter(layer => layer.getVisible())
@@ -231,6 +254,11 @@ function fitToVisibleFeatures() {
     return [Math.min(merged[0], next[0]), Math.min(merged[1], next[1]), Math.max(merged[2], next[2]), Math.max(merged[3], next[3])] as typeof merged
   }, [Infinity, Infinity, -Infinity, -Infinity] as [number, number, number, number])
   if (extent.every(Number.isFinite)) map.getView().fit(extent, { size, padding: [56, 44, 56, 44], maxZoom: 13, duration: 250 })
+}
+
+function locate(scope: ResearchLocation) {
+  location.value = scope
+  fitToVisibleFeatures()
 }
 
 function getBaseLayer(name: string, extra = false) {
@@ -313,6 +341,7 @@ onMounted(() => {
   map = new Map({
     target: target.value,
     layers: [],
+    interactions: props.scrollZoom === false ? interactions({ mouseWheelZoom: false }).extend([new MouseWheelZoom({ condition: platformModifierKeyOnly })]) : undefined,
     view: new View({ center: fromLonLat([2.5, 2]), zoom: 4, minZoom: 1, maxZoom: 19 }),
   })
   if (typeof ResizeObserver !== 'undefined') {
@@ -371,7 +400,7 @@ onBeforeUnmount(() => {
   <div ref="frame" class="map-frame" :aria-busy="layerLoading">
     <div ref="target" class="map-viewport" tabindex="0" role="application" aria-label="儿科医疗服务空间分析地图"></div>
     <div class="map-commands" aria-label="地图视图工具">
-      <button type="button" @click="fitToVisibleFeatures">定位研究区</button>
+      <MapLocation :extents="extents" :fallback="loadedLayers.has('study_area')" @locate="locate" />
       <button type="button" @click="toggleFullscreen">全屏</button>
     </div>
     <details v-show="loadedLayers.size" ref="layerMenu" class="map-layer-switcher" aria-label="地图图层控制">
@@ -381,17 +410,17 @@ onBeforeUnmount(() => {
       </button>
     </details>
     <div v-if="mode === 'synthetic_demo'" class="map-synthetic-note">抽象合成坐标 · 无真实底图 · 测试几何不参与距离计算</div>
-    <div v-if="loadedLayers.has('population') && (referenceOnly || (referenceDemandPoints && !loadedLayers.has('coverage')))" class="map-synthetic-note">
-      {{ referenceResearchZone ? 'B 组人口网格 · 含石洞街道飞地' : '真实来源图层 · 人口网格为栅格像元' }}<br />
-      蓝色由浅至深：&lt;500 / 500–999 / 1000–1999 / ≥2000 人
-      <template v-if="referenceOnly"><br />服务口径、研究区界及分析结果待核验</template>
+    <div v-if="showPopulationLegend" class="population-legend" aria-label="儿童人口估计值">
+      <strong>儿童人口估计值</strong>
+      <span v-for="stop in populationStops" :key="stop.label"><i :style="{ background: stop.color }"></i>{{ stop.label }}</span>
+      <small v-if="referenceOnly">真实参考图层</small>
     </div>
     <div v-if="loadedLayers.has('coverage') && layersVisible.coverage" class="coverage-legend" aria-label="覆盖图例">
       <span><i style="background:#1b9b84"></i>已覆盖</span>
       <span><i style="background:#c36c75"></i>未覆盖</span>
       <span><i style="background:#adbac8"></i>未知</span>
     </div>
-    <div v-else-if="loadedLayers.has('facilities') && layersVisible.facilities" class="coverage-legend" aria-label="机构状态图例">
+    <div v-else-if="!showPopulationLegend && loadedLayers.has('facilities') && layersVisible.facilities" class="coverage-legend" aria-label="机构状态图例">
       <span><i class="hospital-key" style="background:#1d5f9f"></i>开放</span>
       <span><i class="hospital-key" style="background:#8493a5"></i>未开放</span>
       <span><i class="hospital-key" style="background:#b98235"></i>未知</span>
@@ -415,4 +444,8 @@ onBeforeUnmount(() => {
 .coverage-legend i { width: 9px; height: 9px; border-radius: 2px; }
 .coverage-legend .hospital-key { border-radius: 50%; }
 .map-synthetic-note + .coverage-legend { bottom: 76px; }
+.population-legend { position: absolute; z-index: 5; bottom: 29px; left: 8px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; padding: 6px 8px; border: 1px solid var(--divider); border-radius: 7px; background: var(--card); color: var(--text); font-size: 12px; }
+.population-legend strong, .population-legend small { grid-column: 1 / -1; }
+.population-legend span { display: flex; align-items: center; gap: 5px; }
+.population-legend i { width: 12px; height: 10px; border: 1px solid #7596b9; }
 </style>

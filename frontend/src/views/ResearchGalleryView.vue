@@ -131,7 +131,7 @@ function retryPreview() { previewRetry.value++; previewState.value = 'loading' }
         <button class="figure-thumb" type="button" :disabled="!deliveredFigures.has(figure.id)"
           :aria-label="`预览图${figure.id} ${figure.title}`"
           @click="imageStates[figure.id] === 'error' ? retryThumbnail(figure.id) : open(figure)">
-          <span class="thumb-watermark">图 {{ figure.id }}</span>
+          <span class="thumb-watermark">图{{ figure.id }}</span>
           <img v-if="deliveredFigures.has(figure.id) && imageStates[figure.id] !== 'error'"
             :class="{ 'image-loading': imageStates[figure.id] !== 'ready' }"
             :key="thumbnailUrl(figure.id)" :src="thumbnailUrl(figure.id)" :alt="figure.title"
@@ -155,7 +155,7 @@ function retryPreview() { previewRetry.value++; previewState.value = 'loading' }
       @close="preview = null" @keydown.left.prevent="move(-1)" @keydown.right.prevent="move(1)">
       <template v-if="preview">
         <header>
-          <h2 id="figure-preview-title">图 {{ preview.id }} · {{ preview.title }}</h2>
+          <h2 id="figure-preview-title">图{{ preview.id }} · {{ preview.title }}</h2>
           <form method="dialog"><button class="button-secondary" aria-label="关闭预览">关闭</button></form>
         </header>
         <div class="preview-controls">

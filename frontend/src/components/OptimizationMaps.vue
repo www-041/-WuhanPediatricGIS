@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import Map from 'ol/Map'
 import View from 'ol/View'
 import Feature from 'ol/Feature'
@@ -10,6 +10,11 @@ import { createReferenceBasemap } from './referenceBasemap'
 import VectorSource from 'ol/source/Vector'
 import { Fill, Stroke, Style, Circle as CircleStyle } from 'ol/style'
 import { boundingExtent } from 'ol/extent'
+import MouseWheelZoom from 'ol/interaction/MouseWheelZoom'
+import { defaults as interactions } from 'ol/interaction/defaults'
+import { platformModifierKeyOnly } from 'ol/events/condition'
+import MapLocation from './MapLocation.vue'
+import { fitShared, loadResearchExtents, type ResearchExtents, type ResearchLocation } from './researchMap'
 import { fromLonLat } from 'ol/proj'
 import type { Facility, GeoJsonFeature, ScenarioTime } from '../types/api'
 
@@ -17,11 +22,15 @@ const props = defineProps<{
   features: GeoJsonFeature[]
   selectedFacilities: Facility[]
   focusId?: string
+  boundaryVersion?: string
+  camera?: { center: number[]; resolution: number } | null
   mode: 'real_validated' | 'synthetic_demo'
   time: ScenarioTime
 }>()
 
-const emit = defineEmits<{ select: [id: string] }>()
+const emit = defineEmits<{ select: [id: string]; camera: [value: { center: number[]; resolution: number }] }>()
+const extents = shallowRef<ResearchExtents | null>(null)
+const location = ref<ResearchLocation>('main')
 const targets = ref<Record<string, HTMLDivElement | null>>({})
 let maps: Map[] = []
 let gridLayers: VectorLayer<VectorSource>[] = []
@@ -76,16 +85,29 @@ function resizeAndFit() {
   }
   for (const f of props.selectedFacilities) if (f.lon != null && f.lat != null) coords.push([f.lon, f.lat])
   if (!coords.length) return
-  sharedView.fit(boundingExtent(coords.map(coord => fromLonLat(coord))), { size: [Math.min(...sizes.map(s => s![0]!)), Math.min(...sizes.map(s => s![1]!))], padding: [28, 28, 28, 28], maxZoom: 14 })
-  fitted = true
+  fitted = fitShared(sharedView, maps, extents.value?.[location.value] ?? boundingExtent(coords.map(coord => fromLonLat(coord))), 0)
 }
 
+function saveCamera() {
+  const center = sharedView?.getCenter()
+  const resolution = sharedView?.getResolution()
+  if (center && resolution) emit('camera', { center: [...center], resolution })
+}
+function locate(scope: ResearchLocation) {
+  location.value = scope
+  fitShared(sharedView, maps, extents.value?.[scope], 250)
+}
 async function rebuild() {
   const generation = ++buildGeneration
   dispose()
   await nextTick()
   if (!mounted || generation !== buildGeneration) return
-  sharedView = new View({ projection: 'EPSG:3857', center: [12730000, 3570000], zoom: 11 })
+  if (props.boundaryVersion && props.mode === 'real_validated') {
+    try { extents.value = await loadResearchExtents(props.boundaryVersion) } catch { extents.value = null }
+    if (!mounted || generation !== buildGeneration) return
+  }
+  sharedView = new View({ projection: 'EPSG:3857', center: props.camera?.center, resolution: props.camera?.resolution })
+  fitted = Boolean(props.camera)
   const dataProjection = 'EPSG:4326'
   for (const panel of panels) {
     const target = targets.value[panel.key]
@@ -103,7 +125,9 @@ async function rebuild() {
       }))
     }
     const basemap = props.mode === 'real_validated' ? [createReferenceBasemap(() => {})] : []
-    const map = new Map({ target, view: sharedView, layers: [...basemap, ...overlays] })
+    const map = new Map({ target, view: sharedView, layers: [...basemap, ...overlays],
+      interactions: interactions({ mouseWheelZoom: false }).extend([new MouseWheelZoom({ condition: platformModifierKeyOnly })]) })
+    map.on('moveend', saveCamera)
     map.on('singleclick', event => {
       const id = map.forEachFeatureAtPixel(event.pixel, feature => feature.get('facility_id'), { hitTolerance: 5 })
       if (typeof id === 'string') emit('select', id)
@@ -122,12 +146,13 @@ watch(focused, facility => {
   }
 })
 onMounted(() => { mounted = true; void rebuild() })
-watch(() => [props.features, props.selectedFacilities], () => { if (mounted) void rebuild() })
+watch(() => [props.features, props.selectedFacilities, props.boundaryVersion], () => { if (mounted) void rebuild() })
 onBeforeUnmount(() => { mounted = false; ++buildGeneration; dispose() })
 </script>
 
 <template>
   <div class="optimization-map-content">
+    <div class="optimization-map-tools"><MapLocation :extents="extents" @locate="locate" /></div>
     <div class="optimization-maps">
       <figure v-for="panel in panels" :key="panel.key">
         <figcaption>{{ panel.title }}</figcaption>
@@ -146,7 +171,7 @@ onBeforeUnmount(() => { mounted = false; ++buildGeneration; dispose() })
 </template>
 
 <style scoped>
-.optimization-map-content { display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
+.optimization-map-content { position: relative; display: flex; flex: 1; flex-direction: column; gap: 12px; min-width: 0; }
 .optimization-maps { display: grid; flex: 1 0 auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 figure { display: flex; flex-direction: column; margin: 0; min-width: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-md); background: var(--surface-soft); }
 figcaption { padding: 10px 12px; border-bottom: 1px solid var(--divider); color: var(--heading); font-size: 12px; font-weight: 600; background: var(--card); }
@@ -159,4 +184,5 @@ figcaption { padding: 10px 12px; border-bottom: 1px solid var(--divider); color:
   .optimization-maps { grid-template-columns: minmax(0, 1fr); }
   .optimization-map { min-height: clamp(290px, 49svh, 460px); }
 }
+.optimization-map-tools { position: absolute; z-index: 6; right: 8px; top: 43px; }
 </style>

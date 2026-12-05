@@ -40,7 +40,7 @@ describe('reference map and analysis readiness', () => {
     expect(api.getLayer).not.toHaveBeenCalled()
     expect(maps[0].layers).toHaveLength(4)
     expect(wrapper.findAll('.map-layer-switcher button').filter(b => b.attributes('disabled') === undefined)).toHaveLength(4)
-    expect(wrapper.text()).toContain('人口网格为栅格像元')
+    expect(wrapper.text()).toContain('儿童人口估计值')
     const roads = wrapper.findAll('.map-layer-switcher button').find(button => button.text() === '道路网络')!
     await roads.trigger('click'); await flushPromises()
     expect(referenceApi.layer).toHaveBeenCalledWith('roads')

@@ -88,7 +88,7 @@ describe('decision workspace data modes', () => {
     await wrapper.get('[data-testid="run-coverage"]').trigger('click'); await flushPromises()
     expect(wrapper.get('.integrated-analysis').isVisible()).toBe(false)
     expect(wrapper.get('[aria-label="地图分析区域"]').isVisible()).toBe(true)
-    expect(wrapper.text()).toContain('100.0%')
+    expect(wrapper.text()).toContain('100.00%')
     wrapper.unmount()
   })
   it('starts in real mode with pending metrics and no synthetic values', async () => {
@@ -114,7 +114,7 @@ describe('decision workspace data modes', () => {
     await wrapper.get('[data-testid="run-coverage"]').trigger('click')
     await flushPromises()
     expect(api.calculateCoverage).toHaveBeenCalledWith({ mode: 'synthetic_demo', time: '14:00', threshold_m: 3000 })
-    expect(wrapper.text()).toContain('100.0%')
+    expect(wrapper.text()).toContain('100.00%')
     expect(wrapper.text()).toContain('SYNTHETIC_TEST_ONLY')
   })
 

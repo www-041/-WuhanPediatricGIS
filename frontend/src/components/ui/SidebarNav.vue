@@ -22,8 +22,8 @@ const items: Item[] = [
         </svg>
       </span>
       <span class="sidebar-brand-copy">
-        <strong>儿科医疗空间决策平台</strong>
-        <small>武昌区</small>
+        <strong>儿科医疗<br />空间决策平台</strong>
+        <small>武汉市 · 武昌区</small>
       </span>
     </a>
 
