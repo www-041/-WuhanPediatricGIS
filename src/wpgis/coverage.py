@@ -22,15 +22,17 @@ class CoverageResult:
     is_complete: bool
     data_label: str
     warnings: list[str]
+    research_area: str = "pending_confirmation"
+    distance_method: str = "MapGIS/verified road-network distance input; never straight-line distance"
 
     def summary(self) -> dict:
         return {
-            "research_area": "pending_confirmation",
+            "research_area": self.research_area,
             "scenario_time": self.scenario_time,
             "day_type": self.day_type,
             "service_type": self.service_type,
             "threshold_m": self.threshold_m,
-            "distance_method": "MapGIS/verified road-network distance input; never straight-line distance",
+            "distance_method": self.distance_method,
             "total_population": self.total_population,
             "covered_population": self.covered_population,
             "uncovered_population": self.uncovered_population,
@@ -122,4 +124,4 @@ def calculate_coverage(dataset: Dataset, scenario_time: str, day_type: str, serv
             {"district": str(name), "total_population": float(group.pop_0_14.sum()), "covered_population": float(group.loc[group.coverage_status == "covered", "pop_0_14"].sum())}
             for name, group in by_grid.groupby("district", sort=True)
         ]
-    return CoverageResult(by_grid, districts, scenario_time, day_type, service_type, float(threshold_m), total, covered_population, uncovered_population, unknown_population, rate, complete, dataset.data_label, warnings)
+    return CoverageResult(by_grid, districts, scenario_time, day_type, service_type, float(threshold_m), total, covered_population, uncovered_population, unknown_population, rate, complete, dataset.data_label, warnings, dataset.metadata.get('research_area', 'pending_confirmation'), dataset.metadata.get('distance_method', 'Unspecified input distance method'))
